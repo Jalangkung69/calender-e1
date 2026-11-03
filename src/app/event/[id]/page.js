@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, use } from 'react';
+import { getBestTimeWindows } from '@/lib/recommendations';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const TIME_SLOTS = [
@@ -20,6 +21,7 @@ export default function EventPage({ params }) {
   const [eventSummary, setEventSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
 
   const fetchEventData = async () => {
     try {
@@ -59,6 +61,119 @@ export default function EventPage({ params }) {
 
   const handleRemoveWindow = (index) => {
     setUserIntervals(userIntervals.filter((_, i) => i !== index));
+  };
+
+  // --- OPTION 2: STICKY MANUAL PRESETS ---
+  const applyPreset = (presetType) => {
+    let newSlots = [];
+    if (presetType === 'workday') {
+      newSlots = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((d) => ({
+        day: d,
+        start: '09:00',
+        end: '17:00',
+      }));
+    } else if (presetType === 'evenings') {
+      newSlots = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((d) => ({
+        day: d,
+        start: '17:00',
+        end: '21:00',
+      }));
+    } else if (presetType === 'weekend') {
+      newSlots = ['Sat', 'Sun'].map((d) => ({
+        day: d,
+        start: '10:00',
+        end: '16:00',
+      }));
+    }
+
+    // Deduplicate against existing added intervals
+    const existingKeys = new Set(userIntervals.map((i) => `${i.day}-${i.start}-${i.end}`));
+    const filtered = newSlots.filter((i) => !existingKeys.has(`${i.day}-${i.start}-${i.end}`));
+    setUserIntervals([...userIntervals, ...filtered]);
+  };
+
+  // --- OPTION 1: CLIENT-SIDE .ICS FILE PARSER ---
+  const parseICSContent = (icsText) => {
+    const DAY_MAP = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const lines = icsText.split(/\r\n|\n|\r/);
+    const parsedSlots = [];
+
+    let inEvent = false;
+    let dtStartRaw = '';
+    let dtEndRaw = '';
+
+    const parseDateStr = (raw) => {
+      if (!raw) return null;
+      const clean = raw.includes(':') ? raw.split(':')[1] : raw;
+      const year = parseInt(clean.substring(0, 4));
+      const month = parseInt(clean.substring(4, 6)) - 1;
+      const dayNum = parseInt(clean.substring(6, 8));
+      const hour = parseInt(clean.substring(9, 11) || '0');
+      const min = parseInt(clean.substring(11, 13) || '0');
+      return new Date(year, month, dayNum, hour, min);
+    };
+
+    lines.forEach((line) => {
+      if (line.startsWith('BEGIN:VEVENT')) {
+        inEvent = true;
+        dtStartRaw = '';
+        dtEndRaw = '';
+      } else if (line.startsWith('END:VEVENT')) {
+        if (dtStartRaw && dtEndRaw) {
+          const sDate = parseDateStr(dtStartRaw);
+          const eDate = parseDateStr(dtEndRaw);
+
+          if (sDate && eDate && !isNaN(sDate) && !isNaN(eDate)) {
+            const dayName = DAY_MAP[sDate.getDay()];
+            const sTime = sDate.toTimeString().substring(0, 5);
+            const eTime = eDate.toTimeString().substring(0, 5);
+            if (sTime < eTime) {
+              parsedSlots.push({ day: dayName, start: sTime, end: eTime });
+            }
+          }
+        }
+        inEvent = false;
+      } else if (inEvent) {
+        if (line.startsWith('DTSTART')) dtStartRaw = line;
+        if (line.startsWith('DTEND')) dtEndRaw = line;
+      }
+    });
+
+    if (parsedSlots.length === 0) {
+      alert('No valid events found in this .ics file.');
+      return;
+    }
+
+    const existingKeys = new Set(userIntervals.map((i) => `${i.day}-${i.start}-${i.end}`));
+    const uniqueSlots = parsedSlots.filter((i) => !existingKeys.has(`${i.day}-${i.start}-${i.end}`));
+
+    setUserIntervals((prev) => [...prev, ...uniqueSlots]);
+    alert(`Successfully imported ${uniqueSlots.length} schedule windows from calendar file!`);
+  };
+
+  const handleFileUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      parseICSContent(event.target.result);
+    };
+    reader.readAsText(file);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file && file.name.endsWith('.ics')) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        parseICSContent(event.target.result);
+      };
+      reader.readAsText(file);
+    } else {
+      alert('Please upload a valid .ics calendar file.');
+    }
   };
 
   const handleSave = async () => {
@@ -117,15 +232,18 @@ export default function EventPage({ params }) {
     return { count: availableUsers.size, users: Array.from(availableUsers) };
   };
 
+  const bestWindows = getBestTimeWindows(eventSummary?.overlaps, eventSummary?.totalParticipants);
+
   return (
     <main className="min-h-screen bg-gray-50 p-4 md:p-8 max-w-5xl mx-auto space-y-6">
+      {/* Event Header */}
       <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-xl font-bold text-gray-900 capitalize">
             {eventId.replace(/-/g, ' ')}
           </h1>
           <p className="text-xs text-gray-600 mt-1">
-            Share this unique link with group members to collect availability.
+            Share this link with group members to collect availability.
           </p>
         </div>
         <button
@@ -136,10 +254,38 @@ export default function EventPage({ params }) {
         </button>
       </div>
 
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
+      {/* Recommended Best Window Banner */}
+      {bestWindows.length > 0 && (
+        <div className="bg-gradient-to-r from-emerald-600 to-teal-700 text-white p-6 rounded-xl shadow-md space-y-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xl">🏆</span>
+            <h2 className="font-bold text-lg">Top Recommended Meeting Slot</h2>
+          </div>
+
+          <div className="bg-white/10 backdrop-blur-md p-4 rounded-lg border border-white/20 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+            <div>
+              <div className="text-xs uppercase tracking-wider text-emerald-200 font-bold">
+                #1 Match ({bestWindows[0].count}/{eventSummary.totalParticipants} Available)
+              </div>
+              <div className="text-xl font-extrabold text-white">
+                {bestWindows[0].day}: {bestWindows[0].start} — {bestWindows[0].end}
+              </div>
+              <div className="text-xs text-emerald-100 mt-1">
+                Duration: {bestWindows[0].durationMinutes} mins • Free: {bestWindows[0].users.join(', ')}
+              </div>
+            </div>
+            <span className="px-3 py-1 bg-white text-emerald-900 font-bold text-xs rounded-full shadow-xs shrink-0">
+              {bestWindows[0].isPerfect ? '100% Group Match' : 'Best Available'}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* 1. Enter Availability Form */}
+      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-6">
         <h2 className="font-bold text-lg text-gray-900">1. Enter Your Availability</h2>
 
-        <div className="space-y-3">
+        <div className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-gray-700 mb-1">Your Name</label>
             <input
@@ -151,6 +297,64 @@ export default function EventPage({ params }) {
             />
           </div>
 
+          {/* Quick Presets (Option 2) */}
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-gray-700">⚡ Quick Schedule Presets</label>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => applyPreset('workday')}
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-medium rounded-md border border-gray-300 transition"
+              >
+                + Workdays (Mon–Fri 9–5)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPreset('evenings')}
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-medium rounded-md border border-gray-300 transition"
+              >
+                + Evenings (Mon–Fri 5–9)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPreset('weekend')}
+                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-medium rounded-md border border-gray-300 transition"
+              >
+                + Weekend (Sat–Sun 10–4)
+              </button>
+            </div>
+          </div>
+
+          {/* .ics Drag & Drop Import Zone (Option 1) */}
+          <div
+            onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={handleDrop}
+            className={`border-2 border-dashed rounded-xl p-4 text-center transition ${
+              dragActive ? 'border-emerald-500 bg-emerald-50' : 'border-gray-300 bg-gray-50'
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="text-lg">📁</div>
+              <p className="text-xs font-semibold text-gray-800">
+                Import from Google / Apple / Outlook Calendar
+              </p>
+              <p className="text-[11px] text-gray-500">
+                Drag and drop your exported <code className="bg-gray-200 px-1 rounded">.ics</code> file here or{' '}
+                <label className="text-emerald-700 font-bold underline cursor-pointer hover:text-emerald-800">
+                  browse files
+                  <input
+                    type="file"
+                    accept=".ics"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
+                </label>
+              </p>
+            </div>
+          </div>
+
+          {/* Manual Input Window Controls */}
           <div className="flex flex-wrap items-end gap-3 pt-2">
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">Day</label>
@@ -194,10 +398,22 @@ export default function EventPage({ params }) {
           </div>
         </div>
 
+        {/* Selected Windows Badge List */}
         {userIntervals.length > 0 && (
           <div className="pt-3 border-t border-gray-200 space-y-2">
-            <p className="text-xs font-semibold text-gray-700">Your Selected Windows:</p>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex justify-between items-center">
+              <p className="text-xs font-semibold text-gray-700">
+                Your Selected Windows ({userIntervals.length}):
+              </p>
+              <button
+                type="button"
+                onClick={() => setUserIntervals([])}
+                className="text-xs text-red-600 hover:underline"
+              >
+                Clear all
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto">
               {userIntervals.map((item, idx) => (
                 <div key={idx} className="bg-emerald-50 border border-emerald-300 px-3 py-1.5 rounded-lg text-xs flex items-center gap-2">
                   <span className="font-bold text-emerald-950">{item.day}: {item.start} — {item.end}</span>
@@ -219,6 +435,7 @@ export default function EventPage({ params }) {
         </button>
       </div>
 
+      {/* 2. Visual Availability Heatmap */}
       <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
         <div className="flex justify-between items-center">
           <div>
@@ -276,6 +493,7 @@ export default function EventPage({ params }) {
         )}
       </div>
 
+      {/* 3. Continuous Overlaps List */}
       <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
         <div>
           <h2 className="font-bold text-lg text-gray-900">3. Continuous Best Windows</h2>
@@ -322,7 +540,7 @@ export default function EventPage({ params }) {
           </div>
         ) : (
           <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg text-center text-sm text-gray-700">
-            No submissions yet. Add your custom start and end times above to calculate continuous group overlaps!
+            No submissions yet. Add your availability above to calculate continuous group overlaps!
           </div>
         )}
       </div>
