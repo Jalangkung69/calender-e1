@@ -3,7 +3,24 @@ import { useState, useEffect, use } from 'react';
 
 export const dynamic = 'force-dynamic';
 
-// Recommendation scoring algorithm embedded directly
+function formatDuration(mins) {
+  if (!mins) return '0 mins';
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m} mins`;
+  if (m === 0) return `${h} hrs`;
+  return `${h} hrs ${m} mins`;
+}
+
+function formatTitle(id) {
+  if (!id) return 'Event Schedule';
+  const parts = id.split('-');
+  if (parts.length > 1 && parts[parts.length - 1].length === 5) {
+    parts.pop();
+  }
+  return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
+}
+
 function getBestTimeWindows(overlaps, totalParticipants) {
   if (!overlaps || overlaps.length === 0 || !totalParticipants) return [];
 
@@ -253,52 +270,55 @@ export default function EventPage({ params }) {
   const bestWindows = getBestTimeWindows(eventSummary?.overlaps, eventSummary?.totalParticipants);
 
   return (
-    <main className="min-h-screen bg-gray-50 p-4 md:p-8 max-w-5xl mx-auto space-y-6">
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <main className="min-h-screen bg-gray-50 px-3 py-4 sm:p-8 max-w-5xl mx-auto space-y-5">
+      {/* Event Header */}
+      <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-xl font-bold text-gray-900 capitalize">
-            {eventId.replace(/-/g, ' ')}
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
+            {formatTitle(eventId)}
           </h1>
-          <p className="text-xs text-gray-600 mt-1">
-            Share this link with group members to collect availability.
+          <p className="text-xs sm:text-sm text-gray-500 mt-1">
+            Share this link with group members to collect schedule availability.
           </p>
         </div>
         <button
           onClick={handleCopyLink}
-          className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-900 font-semibold text-xs rounded-lg transition border border-gray-300 flex items-center gap-2 shrink-0"
+          className="w-full sm:w-auto px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-900 font-semibold text-xs rounded-xl transition border border-gray-300 flex items-center justify-center gap-2 shrink-0"
         >
           {copied ? '✓ Link Copied!' : '📋 Copy Link'}
         </button>
       </div>
 
+      {/* Recommended Best Window Banner */}
       {bestWindows.length > 0 && (
-        <div className="bg-gradient-to-r from-emerald-600 to-teal-700 text-white p-6 rounded-xl shadow-md space-y-3">
+        <div className="bg-emerald-700 text-white p-5 sm:p-6 rounded-2xl shadow-sm space-y-3">
           <div className="flex items-center gap-2">
             <span className="text-xl">🏆</span>
-            <h2 className="font-bold text-lg">Top Recommended Meeting Slot</h2>
+            <h2 className="font-bold text-base sm:text-lg">Top Recommended Meeting Slot</h2>
           </div>
 
-          <div className="bg-white/10 backdrop-blur-md p-4 rounded-lg border border-white/20 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+          <div className="bg-white/10 backdrop-blur-md p-4 rounded-xl border border-white/20 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
-              <div className="text-xs uppercase tracking-wider text-emerald-200 font-bold">
+              <div className="text-[11px] uppercase tracking-wider text-emerald-200 font-bold">
                 #1 Match ({bestWindows[0].count}/{eventSummary.totalParticipants} Available)
               </div>
-              <div className="text-xl font-extrabold text-white">
+              <div className="text-lg sm:text-xl font-extrabold text-white mt-0.5">
                 {bestWindows[0].day}: {bestWindows[0].start} — {bestWindows[0].end}
               </div>
               <div className="text-xs text-emerald-100 mt-1">
-                Duration: {bestWindows[0].durationMinutes} mins • Free: {bestWindows[0].users.join(', ')}
+                Duration: {formatDuration(bestWindows[0].durationMinutes)} • Free: {bestWindows[0].users.join(', ')}
               </div>
             </div>
-            <span className="px-3 py-1 bg-white text-emerald-900 font-bold text-xs rounded-full shadow-xs shrink-0">
+            <span className="px-3 py-1 bg-white text-emerald-950 font-bold text-xs rounded-full shadow-xs shrink-0 self-start sm:self-auto">
               {bestWindows[0].isPerfect ? '100% Group Match' : 'Best Available'}
             </span>
           </div>
         </div>
       )}
 
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-6">
-        <h2 className="font-bold text-lg text-gray-900">1. Enter Your Availability</h2>
+      {/* 1. Enter Availability Form */}
+      <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 space-y-5">
+        <h2 className="font-bold text-base sm:text-lg text-gray-900">1. Enter Your Availability</h2>
 
         <div className="space-y-4">
           <div>
@@ -308,53 +328,55 @@ export default function EventPage({ params }) {
               placeholder="e.g. Alice"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full sm:w-64 px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-full sm:w-72 px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
 
+          {/* Quick Presets */}
           <div className="space-y-2">
             <label className="block text-xs font-semibold text-gray-700">⚡ Quick Schedule Presets</label>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => applyPreset('workday')}
-                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-medium rounded-md border border-gray-300 transition"
+                className="px-3 py-2 bg-gray-50 hover:bg-gray-100 text-gray-800 text-xs font-medium rounded-lg border border-gray-300 transition"
               >
                 + Workdays (Mon–Fri 9–5)
               </button>
               <button
                 type="button"
                 onClick={() => applyPreset('evenings')}
-                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-medium rounded-md border border-gray-300 transition"
+                className="px-3 py-2 bg-gray-50 hover:bg-gray-100 text-gray-800 text-xs font-medium rounded-lg border border-gray-300 transition"
               >
                 + Evenings (Mon–Fri 5–9)
               </button>
               <button
                 type="button"
                 onClick={() => applyPreset('weekend')}
-                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-medium rounded-md border border-gray-300 transition"
+                className="px-3 py-2 bg-gray-50 hover:bg-gray-100 text-gray-800 text-xs font-medium rounded-lg border border-gray-300 transition"
               >
                 + Weekend (Sat–Sun 10–4)
               </button>
             </div>
           </div>
 
+          {/* .ics Drag & Drop Import Zone */}
           <div
             onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
             onDragLeave={() => setDragActive(false)}
             onDrop={handleDrop}
-            className={`border-2 border-dashed rounded-xl p-4 text-center transition ${
+            className={`border-2 border-dashed rounded-xl p-4 sm:p-5 text-center transition ${
               dragActive ? 'border-emerald-500 bg-emerald-50' : 'border-gray-300 bg-gray-50'
             }`}
           >
-            <div className="space-y-1">
-              <div className="text-lg">📁</div>
-              <p className="text-xs font-semibold text-gray-800">
+            <div className="space-y-1 max-w-full overflow-hidden">
+              <div className="text-xl">📁</div>
+              <p className="text-xs font-bold text-gray-800">
                 Import from Google / Apple / Outlook Calendar
               </p>
-              <p className="text-[11px] text-gray-500">
-                Drag and drop your exported <code className="bg-gray-200 px-1 rounded">.ics</code> file here or{' '}
-                <label className="text-emerald-700 font-bold underline cursor-pointer hover:text-emerald-800">
+              <p className="text-[11px] text-gray-500 break-words leading-relaxed px-2">
+                Drag & drop your exported <code className="bg-gray-200 px-1 py-0.5 rounded text-[10px]">.ics</code> file or{' '}
+                <label className="text-emerald-700 font-bold underline cursor-pointer hover:text-emerald-800 inline-block">
                   browse files
                   <input
                     type="file"
@@ -367,13 +389,14 @@ export default function EventPage({ params }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-end gap-3 pt-2">
-            <div>
+          {/* Manual Input Controls */}
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-3 pt-1">
+            <div className="col-span-2 sm:col-span-1">
               <label className="block text-xs font-semibold text-gray-700 mb-1">Day</label>
               <select
                 value={day}
                 onChange={(e) => setDay(e.target.value)}
-                className="px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full sm:w-auto px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               >
                 {DAYS.map((d) => (
                   <option key={d} value={d} className="text-gray-900">{d}</option>
@@ -387,7 +410,7 @@ export default function EventPage({ params }) {
                 type="time"
                 value={start}
                 onChange={(e) => setStart(e.target.value)}
-                className="px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
 
@@ -397,19 +420,20 @@ export default function EventPage({ params }) {
                 type="time"
                 value={end}
                 onChange={(e) => setEnd(e.target.value)}
-                className="px-3 py-2 border border-gray-300 rounded-lg text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
 
             <button
               onClick={handleAddWindow}
-              className="px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-sm rounded-lg border border-emerald-300 transition"
+              className="col-span-2 sm:col-span-1 w-full sm:w-auto px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-sm rounded-xl border border-emerald-300 transition mt-1 sm:mt-0"
             >
-              + Add Custom Time Window
+              + Add Custom Window
             </button>
           </div>
         </div>
 
+        {/* Selected Windows List */}
         {userIntervals.length > 0 && (
           <div className="pt-3 border-t border-gray-200 space-y-2">
             <div className="flex justify-between items-center">
@@ -419,7 +443,7 @@ export default function EventPage({ params }) {
               <button
                 type="button"
                 onClick={() => setUserIntervals([])}
-                className="text-xs text-red-600 hover:underline"
+                className="text-xs text-red-600 hover:underline font-medium"
               >
                 Clear all
               </button>
@@ -440,23 +464,24 @@ export default function EventPage({ params }) {
         <button
           onClick={handleSave}
           disabled={submitting}
-          className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg shadow-sm transition disabled:opacity-50"
+          className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm rounded-xl shadow-xs transition disabled:opacity-50"
         >
           {submitting ? 'Saving...' : 'Submit Schedule'}
         </button>
       </div>
 
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
+      {/* 2. Visual Availability Heatmap */}
+      <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 space-y-4">
         <div className="flex justify-between items-center">
           <div>
-            <h2 className="font-bold text-lg text-gray-900">2. Visual Availability Heatmap</h2>
-            <p className="text-xs text-gray-600 mt-0.5">
+            <h2 className="font-bold text-base sm:text-lg text-gray-900">2. Visual Availability Heatmap</h2>
+            <p className="text-xs text-gray-500 mt-0.5">
               Darker green indicates more group members available simultaneously.
             </p>
           </div>
           {eventSummary?.totalParticipants > 0 && (
-            <div className="text-xs text-gray-700 bg-gray-100 border border-gray-200 px-3 py-1 rounded-md font-semibold">
-              Total Responses: {eventSummary.totalParticipants}
+            <div className="text-xs text-gray-700 bg-gray-100 border border-gray-200 px-2.5 py-1 rounded-lg font-semibold shrink-0">
+              Total: {eventSummary.totalParticipants}
             </div>
           )}
         </div>
@@ -465,7 +490,7 @@ export default function EventPage({ params }) {
           <p className="text-gray-500 text-sm italic">Building heatmap grid...</p>
         ) : (
           <div className="overflow-x-auto pb-2">
-            <div className="min-w-[600px]">
+            <div className="min-w-[550px]">
               <div className="grid grid-cols-8 gap-1 mb-1 text-center font-bold text-xs text-gray-700 border-b pb-2">
                 <div>Time</div>
                 {DAYS.map((d) => <div key={d}>{d}</div>)}
@@ -473,7 +498,7 @@ export default function EventPage({ params }) {
 
               {TIME_SLOTS.map((time) => (
                 <div key={time} className="grid grid-cols-8 gap-1 mb-1 items-center">
-                  <div className="text-[11px] font-semibold text-gray-600 text-center">{time}</div>
+                  <div className="text-[11px] font-semibold text-gray-500 text-center">{time}</div>
                   {DAYS.map((d) => {
                     const { count, users } = getSlotAvailability(d, time);
                     const total = eventSummary?.totalParticipants || 0;
@@ -490,7 +515,7 @@ export default function EventPage({ params }) {
                       <div
                         key={d}
                         title={count > 0 ? `${count}/${total} free: ${users.join(', ')}` : 'No one free'}
-                        className={`h-8 rounded border text-xs flex items-center justify-center transition cursor-pointer ${bgClass}`}
+                        className={`h-8 rounded-lg border text-xs flex items-center justify-center transition cursor-pointer ${bgClass}`}
                       >
                         {count > 0 ? `${count}/${total}` : '-'}
                       </div>
@@ -503,10 +528,11 @@ export default function EventPage({ params }) {
         )}
       </div>
 
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
+      {/* 3. Continuous Best Windows */}
+      <div className="bg-white p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 space-y-4">
         <div>
-          <h2 className="font-bold text-lg text-gray-900">3. Continuous Best Windows</h2>
-          <p className="text-xs text-gray-600 mt-0.5">
+          <h2 className="font-bold text-base sm:text-lg text-gray-900">3. Continuous Best Windows</h2>
+          <p className="text-xs text-gray-500 mt-0.5">
             Exact merged continuous free windows calculated from database entries.
           </p>
         </div>
@@ -522,7 +548,7 @@ export default function EventPage({ params }) {
               return (
                 <div
                   key={idx}
-                  className={`p-3.5 rounded-lg border flex justify-between items-center transition ${
+                  className={`p-3.5 rounded-xl border flex justify-between items-center transition ${
                     isFull
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
                       : 'bg-gray-50 border-gray-200 text-gray-900'
@@ -536,7 +562,7 @@ export default function EventPage({ params }) {
                       <span className="font-medium">Free:</span> {item.users.join(', ')}
                     </p>
                   </div>
-                  <span className={`text-xs font-bold px-2.5 py-1 rounded-md border shadow-2xs shrink-0 ${
+                  <span className={`text-xs font-bold px-2.5 py-1 rounded-lg border shadow-2xs shrink-0 ${
                     isFull
                       ? 'bg-white border-emerald-300 text-emerald-800'
                       : 'bg-white border-gray-200 text-gray-800'
@@ -548,7 +574,7 @@ export default function EventPage({ params }) {
             })}
           </div>
         ) : (
-          <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg text-center text-sm text-gray-700">
+          <div className="p-4 bg-gray-50 border border-gray-200 rounded-xl text-center text-sm text-gray-700">
             No submissions yet. Add your availability above to calculate continuous group overlaps!
           </div>
         )}
