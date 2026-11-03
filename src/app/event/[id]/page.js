@@ -1,6 +1,27 @@
 'use client';
 import { useState, useEffect, use } from 'react';
-import { getBestTimeWindows } from '@/lib/recommendations';
+
+export const dynamic = 'force-dynamic';
+
+// Recommendation scoring algorithm embedded directly
+function getBestTimeWindows(overlaps, totalParticipants) {
+  if (!overlaps || overlaps.length === 0 || !totalParticipants) return [];
+
+  const scoredWindows = overlaps.map((item) => {
+    const durationMinutes = item.endMinutes - item.startMinutes;
+    const score = item.count * 10000 + durationMinutes;
+
+    return {
+      ...item,
+      durationMinutes,
+      score,
+      isPerfect: item.count === totalParticipants,
+    };
+  });
+
+  scoredWindows.sort((a, b) => b.score - a.score);
+  return scoredWindows.slice(0, 3);
+}
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const TIME_SLOTS = [
@@ -63,7 +84,6 @@ export default function EventPage({ params }) {
     setUserIntervals(userIntervals.filter((_, i) => i !== index));
   };
 
-  // --- OPTION 2: STICKY MANUAL PRESETS ---
   const applyPreset = (presetType) => {
     let newSlots = [];
     if (presetType === 'workday') {
@@ -86,13 +106,11 @@ export default function EventPage({ params }) {
       }));
     }
 
-    // Deduplicate against existing added intervals
     const existingKeys = new Set(userIntervals.map((i) => `${i.day}-${i.start}-${i.end}`));
     const filtered = newSlots.filter((i) => !existingKeys.has(`${i.day}-${i.start}-${i.end}`));
     setUserIntervals([...userIntervals, ...filtered]);
   };
 
-  // --- OPTION 1: CLIENT-SIDE .ICS FILE PARSER ---
   const parseICSContent = (icsText) => {
     const DAY_MAP = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const lines = icsText.split(/\r\n|\n|\r/);
@@ -236,7 +254,6 @@ export default function EventPage({ params }) {
 
   return (
     <main className="min-h-screen bg-gray-50 p-4 md:p-8 max-w-5xl mx-auto space-y-6">
-      {/* Event Header */}
       <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-xl font-bold text-gray-900 capitalize">
@@ -254,7 +271,6 @@ export default function EventPage({ params }) {
         </button>
       </div>
 
-      {/* Recommended Best Window Banner */}
       {bestWindows.length > 0 && (
         <div className="bg-gradient-to-r from-emerald-600 to-teal-700 text-white p-6 rounded-xl shadow-md space-y-3">
           <div className="flex items-center gap-2">
@@ -281,7 +297,6 @@ export default function EventPage({ params }) {
         </div>
       )}
 
-      {/* 1. Enter Availability Form */}
       <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-6">
         <h2 className="font-bold text-lg text-gray-900">1. Enter Your Availability</h2>
 
@@ -297,7 +312,6 @@ export default function EventPage({ params }) {
             />
           </div>
 
-          {/* Quick Presets (Option 2) */}
           <div className="space-y-2">
             <label className="block text-xs font-semibold text-gray-700">⚡ Quick Schedule Presets</label>
             <div className="flex flex-wrap gap-2">
@@ -325,7 +339,6 @@ export default function EventPage({ params }) {
             </div>
           </div>
 
-          {/* .ics Drag & Drop Import Zone (Option 1) */}
           <div
             onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
             onDragLeave={() => setDragActive(false)}
@@ -354,7 +367,6 @@ export default function EventPage({ params }) {
             </div>
           </div>
 
-          {/* Manual Input Window Controls */}
           <div className="flex flex-wrap items-end gap-3 pt-2">
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">Day</label>
@@ -398,7 +410,6 @@ export default function EventPage({ params }) {
           </div>
         </div>
 
-        {/* Selected Windows Badge List */}
         {userIntervals.length > 0 && (
           <div className="pt-3 border-t border-gray-200 space-y-2">
             <div className="flex justify-between items-center">
@@ -435,7 +446,6 @@ export default function EventPage({ params }) {
         </button>
       </div>
 
-      {/* 2. Visual Availability Heatmap */}
       <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
         <div className="flex justify-between items-center">
           <div>
@@ -493,7 +503,6 @@ export default function EventPage({ params }) {
         )}
       </div>
 
-      {/* 3. Continuous Overlaps List */}
       <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
         <div>
           <h2 className="font-bold text-lg text-gray-900">3. Continuous Best Windows</h2>
