@@ -7,9 +7,9 @@ function formatDuration(mins) {
   if (!mins) return '0 mins';
   const h = Math.floor(mins / 60);
   const m = mins % 60;
-  if (h === 0) return `${m}m`;
-  if (m === 0) return `${h}j`;
-  return `${h}j ${m}m`;
+  if (h === 0) return `${m} mins`;
+  if (m === 0) return `${h} hr${h > 1 ? 's' : ''}`;
+  return `${h} hr ${m} mins`;
 }
 
 function formatTitle(id) {
@@ -183,7 +183,7 @@ export default function EventPage({ params }) {
     const uniqueSlots = parsedSlots.filter((i) => !existingKeys.has(`${i.day}-${i.start}-${i.end}`));
 
     setUserIntervals((prev) => [...prev, ...uniqueSlots]);
-    alert(`Successfully imported ${uniqueSlots.length} schedule windows from calendar file!`);
+    alert(`Imported ${uniqueSlots.length} schedule windows from calendar file.`);
   };
 
   const handleFileUpload = (e) => {
@@ -237,7 +237,7 @@ export default function EventPage({ params }) {
 
       setUserIntervals([]);
       await fetchEventData();
-      alert('Schedule saved successfully!');
+      alert('Schedule saved.');
     } catch (err) {
       console.error('Failed to submit schedule:', err);
       alert('An error occurred while saving.');
@@ -270,116 +270,276 @@ export default function EventPage({ params }) {
   const bestWindows = getBestTimeWindows(eventSummary?.overlaps, eventSummary?.totalParticipants);
 
   return (
-    <main className="min-h-screen bg-gray-50 px-2 py-3 sm:p-8 max-w-5xl mx-auto space-y-4 w-full overflow-x-hidden">
-      {/* Event Header */}
-      <div className="bg-white p-4 sm:p-6 rounded-xl shadow-xs border border-gray-200 space-y-3">
-        <div>
-          <h1 className="text-lg sm:text-2xl font-bold text-gray-900 tracking-tight leading-snug">
-            {formatTitle(eventId)}
-          </h1>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Share link to collect schedule availability.
-          </p>
-        </div>
-        <button
-          onClick={handleCopyLink}
-          className="w-full sm:w-auto px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-900 font-semibold text-xs rounded-lg transition border border-gray-300 flex items-center justify-center gap-2"
-        >
-          {copied ? '✓ Link Copied!' : '📋 Copy Link'}
-        </button>
-      </div>
-
-      {/* Recommended Best Window Banner */}
-      {bestWindows.length > 0 && (
-        <div className="bg-emerald-700 text-white p-4 sm:p-6 rounded-xl shadow-xs space-y-2.5">
-          <div className="flex items-center gap-1.5">
-            <span className="text-base sm:text-xl">🏆</span>
-            <h2 className="font-bold text-sm sm:text-lg">Top Recommended Slot</h2>
+    <div className="min-h-screen bg-[#F8FAFC] text-[#1F1F1F] overflow-x-hidden">
+      {/* Top Bar */}
+      <header className="sticky top-0 z-20 bg-white border-b border-[#E0E3E7] px-3 sm:px-6 py-3">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#1A73E8] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-2xs">
+              {new Date().getDate()}
+            </div>
+            <div className="min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#5F6368]">
+                Calendar
+              </div>
+              <h1 className="text-sm sm:text-lg font-medium text-[#1F1F1F] truncate">
+                {formatTitle(eventId)}
+              </h1>
+            </div>
           </div>
 
-          <div className="bg-white/10 backdrop-blur-md p-3 sm:p-4 rounded-lg border border-white/20 space-y-2">
-            <div className="flex flex-wrap justify-between items-start gap-1">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-emerald-200 font-bold">
-                  #1 Match ({bestWindows[0].count}/{eventSummary.totalParticipants} Available)
-                </div>
-                <div className="text-base sm:text-xl font-extrabold text-white mt-0.5">
-                  {bestWindows[0].day}: {bestWindows[0].start} — {bestWindows[0].end}
-                </div>
+          <button
+            onClick={handleCopyLink}
+            className="px-3 py-1.5 rounded-full border border-[#DADCE0] bg-white hover:bg-[#F1F3F4] text-[#1A73E8] font-medium text-xs transition shrink-0"
+          >
+            {copied ? 'Copied' : 'Share link'}
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-6xl mx-auto px-2.5 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-6">
+        {/* Best Free Time Card */}
+        {bestWindows.length > 0 && (
+          <section className="bg-white border border-[#D2E3FC] rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#E8F0FE] text-[#1967D2] text-xs font-bold">
+                  ★
+                </span>
+                <h2 className="text-sm sm:text-base font-medium text-[#1F1F1F]">
+                  Best Free Time
+                </h2>
               </div>
-              <span className="px-2 py-0.5 bg-white text-emerald-950 font-bold text-[10px] rounded-full shrink-0">
-                {bestWindows[0].isPerfect ? '100% Match' : 'Best'}
+              <span className="px-2.5 py-0.5 rounded-full bg-[#E8F0FE] text-[#1967D2] text-[11px] font-medium">
+                {bestWindows[0].isPerfect
+                  ? 'Everyone free'
+                  : `${bestWindows[0].count}/${eventSummary.totalParticipants} free`}
               </span>
             </div>
-            <div className="text-[11px] text-emerald-100 border-t border-white/10 pt-1.5">
-              Duration: {formatDuration(bestWindows[0].durationMinutes)} • Free: {bestWindows[0].users.join(', ')}
+
+            <div className="rounded-xl bg-[#F8FAFC] border border-[#E0E3E7] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="space-y-1">
+                <div className="text-base sm:text-xl font-normal text-[#1F1F1F]">
+                  {bestWindows[0].day} · {bestWindows[0].start} – {bestWindows[0].end}
+                </div>
+                <div className="text-xs text-[#5F6368]">
+                  {formatDuration(bestWindows[0].durationMinutes)} · Free: {bestWindows[0].users.join(', ')}
+                </div>
+              </div>
+
+              {bestWindows.length > 1 && (
+                <div className="text-[11px] text-[#5F6368] sm:text-right">
+                  <div className="font-medium text-[#1F1F1F]">Runner-up</div>
+                  <div>
+                    {bestWindows[1].day} {bestWindows[1].start}–{bestWindows[1].end} ({bestWindows[1].count}/{eventSummary.totalParticipants})
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        </div>
-      )}
+          </section>
+        )}
 
-      {/* 1. Enter Availability Form */}
-      <div className="bg-white p-4 sm:p-6 rounded-xl shadow-xs border border-gray-200 space-y-4">
-        <h2 className="font-bold text-sm sm:text-lg text-gray-900">1. Enter Your Availability</h2>
-
-        <div className="space-y-3">
-          <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Your Name</label>
-            <input
-              type="text"
-              placeholder="e.g. Alice"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs sm:text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            />
-          </div>
-
-          {/* Quick Presets */}
-          <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-gray-700">⚡ Quick Presets</label>
-            <div className="grid grid-cols-1 sm:flex gap-1.5">
-              <button
-                type="button"
-                onClick={() => applyPreset('workday')}
-                className="w-full text-center px-2.5 py-1.5 bg-gray-50 hover:bg-gray-100 text-gray-800 text-[11px] font-medium rounded-md border border-gray-300 transition"
-              >
-                + Workdays (Mon–Fri 9–5)
-              </button>
-              <button
-                type="button"
-                onClick={() => applyPreset('evenings')}
-                className="w-full text-center px-2.5 py-1.5 bg-gray-50 hover:bg-gray-100 text-gray-800 text-[11px] font-medium rounded-md border border-gray-300 transition"
-              >
-                + Evenings (Mon–Fri 5–9)
-              </button>
-              <button
-                type="button"
-                onClick={() => applyPreset('weekend')}
-                className="w-full text-center px-2.5 py-1.5 bg-gray-50 hover:bg-gray-100 text-gray-800 text-[11px] font-medium rounded-md border border-gray-300 transition"
-              >
-                + Weekend (Sat–Sun 10–4)
-              </button>
+        {/* Main Workspace: Calendar Grid + Availability Controls */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+          {/* Left / Main: Calendar Week Grid */}
+          <section className="lg:col-span-8 bg-white border border-[#E0E3E7] rounded-2xl p-3 sm:p-5 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E0E3E7]">
+              <div>
+                <h2 className="text-sm sm:text-base font-medium text-[#1F1F1F]">
+                  Weekly Availability
+                </h2>
+                <p className="text-[11px] sm:text-xs text-[#5F6368]">
+                  Deeper blue means more people are free.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[11px] text-[#5F6368] bg-[#F1F3F4] px-2.5 py-1 rounded-full font-medium">
+                  {eventSummary?.totalParticipants || 0} {eventSummary?.totalParticipants === 1 ? 'person' : 'people'}
+                </span>
+              </div>
             </div>
-          </div>
 
-          {/* .ics Drag & Drop Import Zone */}
-          <div
-            onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={handleDrop}
-            className={`border border-dashed rounded-lg p-3 text-center transition ${
-              dragActive ? 'border-emerald-500 bg-emerald-50' : 'border-gray-300 bg-gray-50'
-            }`}
-          >
-            <div className="space-y-0.5">
-              <div className="text-base">📁</div>
-              <p className="text-[11px] font-bold text-gray-800">
-                Import Calendar (.ics)
+            {loading ? (
+              <div className="py-10 text-center text-xs text-[#5F6368]">
+                Loading calendar grid...
+              </div>
+            ) : (
+              <div className="w-full">
+                {/* Day Headers */}
+                <div className="grid grid-cols-[42px_repeat(7,minmax(0,1fr))] sm:grid-cols-[54px_repeat(7,minmax(0,1fr))] gap-1 pb-2 border-b border-[#E0E3E7] text-center">
+                  <div className="text-[10px] text-[#5F6368] self-end">GMT</div>
+                  {DAYS.map((d) => (
+                    <div key={d} className="flex flex-col items-center">
+                      <span className="text-[10px] sm:text-[11px] font-medium uppercase text-[#5F6368]">
+                        {d}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Hour Rows */}
+                <div className="divide-y divide-[#F1F3F4]">
+                  {TIME_SLOTS.map((time) => (
+                    <div
+                      key={time}
+                      className="grid grid-cols-[42px_repeat(7,minmax(0,1fr))] sm:grid-cols-[54px_repeat(7,minmax(0,1fr))] gap-1 py-1 items-center"
+                    >
+                      <div className="text-[9px] sm:text-[11px] text-[#5F6368] text-right pr-1 tabular-nums">
+                        {time}
+                      </div>
+                      {DAYS.map((d) => {
+                        const { count, users } = getSlotAvailability(d, time);
+                        const total = eventSummary?.totalParticipants || 0;
+                        const ratio = total > 0 ? count / total : 0;
+
+                        let cellStyle = 'bg-[#F8FAFC] text-[#9AA0A6] border-[#F1F3F4]';
+                        if (count > 0) {
+                          if (ratio === 1) {
+                            cellStyle = 'bg-[#1A73E8] text-white font-semibold border-[#1A73E8]';
+                          } else if (ratio >= 0.5) {
+                            cellStyle = 'bg-[#8AB4F8] text-[#174EA6] font-semibold border-[#8AB4F8]';
+                          } else {
+                            cellStyle = 'bg-[#D2E3FC] text-[#1967D2] font-medium border-[#D2E3FC]';
+                          }
+                        }
+
+                        return (
+                          <div
+                            key={d}
+                            title={
+                              count > 0
+                                ? `${d} ${time} · ${count}/${total} free: ${users.join(', ')}`
+                                : `${d} ${time} · No one marked free`
+                            }
+                            className={`h-7 sm:h-8 rounded-md border text-[9px] sm:text-[11px] flex items-center justify-center tabular-nums select-none transition ${cellStyle}`}
+                          >
+                            {count > 0 ? `${count}/${total}` : '·'}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Right Sidebar: Add Availability */}
+          <section className="lg:col-span-4 bg-white border border-[#E0E3E7] rounded-2xl p-4 sm:p-5 shadow-2xs space-y-4">
+            <div>
+              <h2 className="text-sm sm:text-base font-medium text-[#1F1F1F]">
+                Add your availability
+              </h2>
+              <p className="text-xs text-[#5F6368] mt-0.5">
+                Pick times manually, use a preset, or upload an .ics file.
               </p>
-              <p className="text-[10px] text-gray-500">
-                Drag .ics file or{' '}
-                <label className="text-emerald-700 font-bold underline cursor-pointer hover:text-emerald-800">
-                  browse
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#5F6368] mb-1">
+                Your name
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. Alice"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-[#DADCE0] bg-white text-xs sm:text-sm text-[#1F1F1F] placeholder:text-[#80868B] focus:outline-none focus:border-[#1A73E8] focus:ring-2 focus:ring-[#1A73E8]/20"
+              />
+            </div>
+
+            {/* Quick Presets */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-medium text-[#5F6368]">Quick presets</div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => applyPreset('workday')}
+                  className="px-2.5 py-1 rounded-full bg-[#F1F3F4] hover:bg-[#E8EAED] text-[#1F1F1F] text-[11px] font-medium transition"
+                >
+                  Mon–Fri 9–5
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset('evenings')}
+                  className="px-2.5 py-1 rounded-full bg-[#F1F3F4] hover:bg-[#E8EAED] text-[#1F1F1F] text-[11px] font-medium transition"
+                >
+                  Mon–Fri 5–9
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset('weekend')}
+                  className="px-2.5 py-1 rounded-full bg-[#F1F3F4] hover:bg-[#E8EAED] text-[#1F1F1F] text-[11px] font-medium transition"
+                >
+                  Sat–Sun 10–4
+                </button>
+              </div>
+            </div>
+
+            {/* Manual Time Slot */}
+            <div className="rounded-xl bg-[#F8FAFC] border border-[#E0E3E7] p-3 space-y-2.5">
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[10px] font-medium text-[#5F6368] mb-1">Day</label>
+                  <select
+                    value={day}
+                    onChange={(e) => setDay(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded-lg border border-[#DADCE0] bg-white text-xs text-[#1F1F1F] focus:outline-none focus:border-[#1A73E8]"
+                  >
+                    {DAYS.map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-medium text-[#5F6368] mb-1">Start</label>
+                  <input
+                    type="time"
+                    value={start}
+                    onChange={(e) => setStart(e.target.value)}
+                    className="w-full px-1.5 py-1.5 rounded-lg border border-[#DADCE0] bg-white text-xs text-[#1F1F1F] focus:outline-none focus:border-[#1A73E8]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-medium text-[#5F6368] mb-1">End</label>
+                  <input
+                    type="time"
+                    value={end}
+                    onChange={(e) => setEnd(e.target.value)}
+                    className="w-full px-1.5 py-1.5 rounded-lg border border-[#DADCE0] bg-white text-xs text-[#1F1F1F] focus:outline-none focus:border-[#1A73E8]"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleAddWindow}
+                className="w-full py-1.5 rounded-lg border border-[#DADCE0] bg-white hover:bg-[#F1F3F4] text-[#1A73E8] font-medium text-xs transition"
+              >
+                + Add time block
+              </button>
+            </div>
+
+            {/* .ics Import */}
+            <div
+              onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={handleDrop}
+              className={`rounded-xl border border-dashed p-3 text-center transition ${
+                dragActive
+                  ? 'border-[#1A73E8] bg-[#E8F0FE]'
+                  : 'border-[#DADCE0] bg-[#F8FAFC]'
+              }`}
+            >
+              <p className="text-[11px] font-medium text-[#1F1F1F]">
+                Import .ics calendar file
+              </p>
+              <p className="text-[10px] text-[#5F6368] mt-0.5">
+                Drop file here or{' '}
+                <label className="text-[#1A73E8] font-medium underline cursor-pointer">
+                  choose file
                   <input
                     type="file"
                     accept=".ics"
@@ -389,198 +549,108 @@ export default function EventPage({ params }) {
                 </label>
               </p>
             </div>
-          </div>
 
-          {/* Manual Input Controls */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end pt-1">
-            <div className="col-span-2 sm:col-span-1">
-              <label className="block text-[11px] font-semibold text-gray-700 mb-1">Day</label>
-              <select
-                value={day}
-                onChange={(e) => setDay(e.target.value)}
-                className="w-full px-2.5 py-2 border border-gray-300 rounded-lg text-xs text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              >
-                {DAYS.map((d) => (
-                  <option key={d} value={d} className="text-gray-900">{d}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-gray-700 mb-1">Start</label>
-              <input
-                type="time"
-                value={start}
-                onChange={(e) => setStart(e.target.value)}
-                className="w-full px-2 py-2 border border-gray-300 rounded-lg text-xs text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-gray-700 mb-1">End</label>
-              <input
-                type="time"
-                value={end}
-                onChange={(e) => setEnd(e.target.value)}
-                className="w-full px-2 py-2 border border-gray-300 rounded-lg text-xs text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            <button
-              onClick={handleAddWindow}
-              className="col-span-2 sm:col-span-1 w-full py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-xs rounded-lg border border-emerald-300 transition"
-            >
-              + Add Slot
-            </button>
-          </div>
-        </div>
-
-        {/* Selected Windows List */}
-        {userIntervals.length > 0 && (
-          <div className="pt-2 border-t border-gray-200 space-y-1.5">
-            <div className="flex justify-between items-center">
-              <p className="text-[11px] font-semibold text-gray-700">
-                Selected ({userIntervals.length}):
-              </p>
-              <button
-                type="button"
-                onClick={() => setUserIntervals([])}
-                className="text-[11px] text-red-600 hover:underline font-medium"
-              >
-                Clear
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
-              {userIntervals.map((item, idx) => (
-                <div key={idx} className="bg-emerald-50 border border-emerald-300 px-2 py-1 rounded text-[11px] flex items-center gap-1.5">
-                  <span className="font-bold text-emerald-950">{item.day}: {item.start}–{item.end}</span>
-                  <button onClick={() => handleRemoveWindow(idx)} className="text-red-600 font-bold">
-                    ✕
+            {/* Pending Slots */}
+            {userIntervals.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-[#1F1F1F]">
+                    Added blocks ({userIntervals.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setUserIntervals([])}
+                    className="text-[#5F6368] hover:text-[#1F1F1F]"
+                  >
+                    Clear
                   </button>
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                  {userIntervals.map((item, idx) => (
+                    <span
+                      key={idx}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#E8F0FE] text-[#1967D2] text-[11px] font-medium"
+                    >
+                      {item.day} {item.start}–{item.end}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveWindow(idx)}
+                        className="hover:text-[#174EA6] font-bold"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
 
-        <button
-          onClick={handleSave}
-          disabled={submitting}
-          className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm rounded-lg shadow-xs transition disabled:opacity-50"
-        >
-          {submitting ? 'Saving...' : 'Submit Schedule'}
-        </button>
-      </div>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={submitting}
+              className="w-full py-2.5 rounded-full bg-[#1A73E8] hover:bg-[#1765CC] text-white font-medium text-xs sm:text-sm transition disabled:opacity-50"
+            >
+              {submitting ? 'Saving...' : 'Save availability'}
+            </button>
+          </section>
+        </div>
 
-      {/* 2. Visual Availability Heatmap (PAS DIPAKAI DI HP TANPA SCROLL SIDEWAYS) */}
-      <div className="bg-white p-3 sm:p-6 rounded-xl shadow-xs border border-gray-200 space-y-3">
-        <div className="flex justify-between items-center gap-2">
+        {/* Continuous Overlap Windows */}
+        <section className="bg-white border border-[#E0E3E7] rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3">
           <div>
-            <h2 className="font-bold text-xs sm:text-lg text-gray-900">2. Heatmap Grid</h2>
-            <p className="text-[10px] sm:text-xs text-gray-500">
-              Darker green = more people free.
+            <h2 className="text-sm sm:text-base font-medium text-[#1F1F1F]">
+              Overlapping Windows
+            </h2>
+            <p className="text-[11px] sm:text-xs text-[#5F6368]">
+              Continuous shared blocks across everyone who responded.
             </p>
           </div>
-          {eventSummary?.totalParticipants > 0 && (
-            <div className="text-[10px] text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded font-bold shrink-0">
-              Total: {eventSummary.totalParticipants}
+
+          {loading ? (
+            <p className="text-xs text-[#5F6368]">Calculating overlaps...</p>
+          ) : eventSummary?.overlaps?.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {eventSummary.overlaps.map((item, idx) => {
+                const isFull = item.count === eventSummary.totalParticipants;
+
+                return (
+                  <div
+                    key={idx}
+                    className={`rounded-xl border p-3 flex items-start justify-between gap-2 ${
+                      isFull
+                        ? 'bg-[#E8F0FE]/60 border-[#AECBFA]'
+                        : 'bg-[#F8FAFC] border-[#E0E3E7]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs sm:text-sm font-medium text-[#1F1F1F]">
+                        {item.day} · {item.start} – {item.end}
+                      </div>
+                      <div className="text-[11px] text-[#5F6368] mt-0.5 truncate">
+                        Free: {item.users.join(', ')}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${
+                        isFull
+                          ? 'bg-[#1A73E8] text-white'
+                          : 'bg-white border border-[#DADCE0] text-[#5F6368]'
+                      }`}
+                    >
+                      {item.count}/{eventSummary.totalParticipants}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-xl bg-[#F8FAFC] border border-[#E0E3E7] p-4 text-center text-xs text-[#5F6368]">
+              No responses yet. Add availability above to see overlapping times.
             </div>
           )}
-        </div>
-
-        {loading ? (
-          <p className="text-gray-500 text-xs italic">Loading grid...</p>
-        ) : (
-          <div className="w-full">
-            {/* Header Days */}
-            <div className="grid grid-cols-8 gap-0.5 sm:gap-1 mb-1 text-center font-bold text-[10px] sm:text-xs text-gray-700 border-b pb-1">
-              <div>Time</div>
-              {DAYS.map((d) => <div key={d}>{d}</div>)}
-            </div>
-
-            {/* Grid Rows */}
-            {TIME_SLOTS.map((time) => (
-              <div key={time} className="grid grid-cols-8 gap-0.5 sm:gap-1 mb-1 items-center text-center">
-                <div className="text-[9px] sm:text-[11px] font-semibold text-gray-500">{time}</div>
-                {DAYS.map((d) => {
-                  const { count, users } = getSlotAvailability(d, time);
-                  const total = eventSummary?.totalParticipants || 0;
-                  const ratio = total > 0 ? count / total : 0;
-
-                  let bgClass = 'bg-gray-100 text-gray-400 border-gray-200';
-                  if (count > 0) {
-                    if (ratio === 1) bgClass = 'bg-emerald-600 text-white font-bold border-emerald-700';
-                    else if (ratio >= 0.5) bgClass = 'bg-emerald-400 text-emerald-950 font-bold border-emerald-500';
-                    else bgClass = 'bg-emerald-200 text-emerald-900 font-semibold border-emerald-300';
-                  }
-
-                  return (
-                    <div
-                      key={d}
-                      title={count > 0 ? `${count}/${total} free: ${users.join(', ')}` : 'No one free'}
-                      className={`h-7 sm:h-8 rounded border text-[9px] sm:text-xs flex items-center justify-center transition cursor-pointer select-none ${bgClass}`}
-                    >
-                      {count > 0 ? `${count}/${total}` : '-'}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 3. Continuous Best Windows */}
-      <div className="bg-white p-4 sm:p-6 rounded-xl shadow-xs border border-gray-200 space-y-3">
-        <div>
-          <h2 className="font-bold text-xs sm:text-lg text-gray-900">3. Continuous Windows</h2>
-          <p className="text-[10px] sm:text-xs text-gray-500">
-            Exact merged continuous free windows.
-          </p>
-        </div>
-
-        {loading ? (
-          <p className="text-gray-500 text-xs italic">Calculating overlaps...</p>
-        ) : eventSummary?.overlaps?.length > 0 ? (
-          <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
-            {eventSummary.overlaps.map((item, idx) => {
-              const ratio = item.count / eventSummary.totalParticipants;
-              const isFull = ratio === 1;
-
-              return (
-                <div
-                  key={idx}
-                  className={`p-3 rounded-lg border flex justify-between items-center transition ${
-                    isFull
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-                      : 'bg-gray-50 border-gray-200 text-gray-900'
-                  }`}
-                >
-                  <div>
-                    <span className={`font-bold text-xs sm:text-sm ${isFull ? 'text-emerald-950' : 'text-gray-900'}`}>
-                      {item.day}: {item.start} — {item.end}
-                    </span>
-                    <p className={`text-[11px] mt-0.5 ${isFull ? 'text-emerald-800' : 'text-gray-700'}`}>
-                      <span className="font-medium">Free:</span> {item.users.join(', ')}
-                    </p>
-                  </div>
-                  <span className={`text-[10px] font-bold px-2 py-1 rounded border shrink-0 ${
-                    isFull
-                      ? 'bg-white border-emerald-300 text-emerald-800'
-                      : 'bg-white border-gray-200 text-gray-800'
-                  }`}>
-                    {item.count}/{eventSummary.totalParticipants}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg text-center text-xs text-gray-700">
-            No submissions yet. Add your availability above to calculate continuous group overlaps!
-          </div>
-        )}
-      </div>
-    </main>
+        </section>
+      </main>
+    </div>
   );
 }
