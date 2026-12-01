@@ -23,14 +23,42 @@ function formatTitle(id) {
 
 function toMinutes(timeStr) {
   if (!timeStr) return 0;
-  const [h, m] = timeStr.split(':').map(Number);
+  const cleaned = timeStr.trim();
+  const ampmMatch = cleaned.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i);
+  if (ampmMatch) {
+    let h = parseInt(ampmMatch[1], 10);
+    const m = parseInt(ampmMatch[2] || '0', 10);
+    const period = ampmMatch[3].toLowerCase();
+    if (period === 'pm' && h !== 12) h += 12;
+    if (period === 'am' && h === 12) h = 0;
+    return h * 60 + m;
+  }
+  const [h, m] = cleaned.split(':').map(Number);
   return (h || 0) * 60 + (m || 0);
 }
 
+function minutesToHHMM(totalMins) {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, totalMins));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function normalizeDay(rawDay) {
+  if (!rawDay) return null;
+  const d = rawDay.trim().toLowerCase();
+  if (d.startsWith('mon') || d === 'sen' || d === 'senin') return 'Mon';
+  if (d.startsWith('tue') || d === 'sel' || d === 'selasa') return 'Tue';
+  if (d.startsWith('wed') || d === 'rab' || d === 'rabu') return 'Wed';
+  if (d.startsWith('thu') || d === 'kam' || d === 'kamis') return 'Thu';
+  if (d.startsWith('fri') || d === 'jum' || d === 'jumat') return 'Fri';
+  if (d.startsWith('sat') || d === 'sab' || d === 'sabtu') return 'Sat';
+  if (d.startsWith('sun') || d === 'min' || d === 'minggu') return 'Sun';
+  return null;
+}
+
 function addOneHour(timeStr) {
-  const [h, m] = timeStr.split(':').map(Number);
-  const nextH = Math.min(23, (h || 0) + 1);
-  return `${String(nextH).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}`;
+  return minutesToHHMM(toMinutes(timeStr) + 60);
 }
 
 // Ranks exact start-to-end windows without slicing into 15-min chunks
@@ -74,6 +102,8 @@ export default function EventPage({ params }) {
   const [eventSummary, setEventSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [savingEvent, setSavingEvent] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [importStatus, setImportStatus] = useState('');
 
   // Click-to-create Event Popup state
   const [popupOpen, setPopupOpen] = useState(false);
@@ -120,6 +150,41 @@ export default function EventPage({ params }) {
     setPopupOpen(true);
   };
 
+  const submitIntervalsForUser = async (userLabel, newSlots) => {
+    const cleanName = (userLabel || participantName).trim() || 'Guest';
+    setParticipantName(cleanName);
+
+    const existingSub = eventSummary?.submissions?.find(
+      (s) => s.name.toLowerCase() === cleanName.toLowerCase()
+    );
+
+    const mergedIntervals = [
+      ...(existingSub?.intervals || []).map(({ day: d, start: s, end: en, title: t }) => ({
+        day: d,
+        start: s,
+        end: en,
+        ...(t ? { title: t } : {}),
+      })),
+      ...newSlots,
+    ];
+
+    const res = await fetch(`/api/event/${eventId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: cleanName,
+        intervals: mergedIntervals,
+      }),
+    });
+
+    if (!res.ok) {
+      const errorText = await res.text();
+      throw new Error(errorText || 'Failed to save schedule');
+    }
+
+    await fetchEventData();
+  };
+
   const handleCreateEventFromPopup = async (e) => {
     e.preventDefault();
     if (popupStart >= popupEnd) {
@@ -127,10 +192,7 @@ export default function EventPage({ params }) {
       return;
     }
 
-    const cleanName = (popupUser || participantName).trim() || 'Guest';
     const cleanTitle = popupTitle.trim() || 'Available';
-    setParticipantName(cleanName);
-
     const newInterval = {
       day: popupDay,
       start: popupStart,
@@ -140,47 +202,18 @@ export default function EventPage({ params }) {
 
     try {
       setSavingEvent(true);
-
-      // Merge with existing intervals for this person if they already submitted
-      const existingSub = eventSummary?.submissions?.find(
-        (s) => s.name.toLowerCase() === cleanName.toLowerCase()
-      );
-      const mergedIntervals = [
-        ...(existingSub?.intervals || []).map(({ day: d, start: s, end: en, title: t }) => ({
-          day: d,
-          start: s,
-          end: en,
-          ...(t ? { title: t } : {}),
-        })),
-        newInterval,
-      ];
-
-      const res = await fetch(`/api/event/${eventId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: cleanName,
-          intervals: mergedIntervals,
-        }),
-      });
-
-      if (!res.ok) {
-        const errorText = await res.text();
-        alert(`Failed to save event: ${errorText}`);
-        return;
-      }
-
+      await submitIntervalsForUser(popupUser, [newInterval]);
       setPopupOpen(false);
-      await fetchEventData();
+      setImportStatus(`Saved "${cleanTitle}" on ${popupDay} (${popupStart}–${popupEnd}).`);
     } catch (err) {
       console.error('Error saving event:', err);
-      alert('Something went wrong while saving.');
+      alert(`Error saving event: ${err.message}`);
     } finally {
       setSavingEvent(false);
     }
   };
 
-  const parseICSContent = async (icsText) => {
+  const parseICSContent = (icsText) => {
     const DAY_MAP = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const lines = icsText.split(/\r\n|\n|\r/);
     const parsedSlots = [];
@@ -193,11 +226,11 @@ export default function EventPage({ params }) {
     const parseDateStr = (raw) => {
       if (!raw) return null;
       const clean = raw.includes(':') ? raw.split(':')[1] : raw;
-      const year = parseInt(clean.substring(0, 4));
-      const month = parseInt(clean.substring(4, 6)) - 1;
-      const dayNum = parseInt(clean.substring(6, 8));
-      const hour = parseInt(clean.substring(9, 11) || '0');
-      const min = parseInt(clean.substring(11, 13) || '0');
+      const year = parseInt(clean.substring(0, 4), 10);
+      const month = parseInt(clean.substring(4, 6), 10) - 1;
+      const dayNum = parseInt(clean.substring(6, 8), 10);
+      const hour = parseInt(clean.substring(9, 11) || '0', 10);
+      const min = parseInt(clean.substring(11, 13) || '0', 10);
       return new Date(year, month, dayNum, hour, min);
     };
 
@@ -229,24 +262,150 @@ export default function EventPage({ params }) {
       }
     });
 
-    if (parsedSlots.length === 0) {
-      alert('No valid events found in that .ics file.');
+    return parsedSlots;
+  };
+
+  const splitSpreadsheetLine = (line) => {
+    const delimiter = line.includes('\t') ? '\t' : ',';
+    const cells = [];
+    let current = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '"') {
+        inQuotes = !inQuotes;
+      } else if (ch === delimiter && !inQuotes) {
+        cells.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    cells.push(current.trim());
+    return cells;
+  };
+
+  // Supports both row format (Day, Start, End, Title / Day, 09:00-11:00, Title)
+  // and timetable matrix format (Time, Mon, Tue, Wed... with event/free cells)
+  const parseSpreadsheetContent = (text) => {
+    const rawLines = text
+      .split(/\r\n|\n|\r/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    if (rawLines.length === 0) return [];
+
+    const rows = rawLines.map(splitSpreadsheetLine);
+    const parsedSlots = [];
+
+    // Check if row 0 is a timetable grid header with days across columns
+    const headerDays = rows[0].map((cell) => normalizeDay(cell));
+    const dayColumnIndices = headerDays
+      .map((d, idx) => (d ? { day: d, idx } : null))
+      .filter(Boolean);
+
+    if (dayColumnIndices.length >= 2) {
+      for (let r = 1; r < rows.length; r += 1) {
+        const row = rows[r];
+        const timeCell = row[0] || '';
+        const rangeMatch = timeCell.match(/(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)\s*[-–to]+\s*(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)/i);
+
+        let startStr = '';
+        let endStr = '';
+
+        if (rangeMatch) {
+          startStr = minutesToHHMM(toMinutes(rangeMatch[1]));
+          endStr = minutesToHHMM(toMinutes(rangeMatch[2]));
+        } else if (/^\d{1,2}(?::\d{2})?$/.test(timeCell)) {
+          const sMin = toMinutes(timeCell);
+          startStr = minutesToHHMM(sMin);
+          endStr = minutesToHHMM(sMin + 60);
+        }
+
+        if (!startStr || !endStr || startStr >= endStr) continue;
+
+        dayColumnIndices.forEach(({ day: colDay, idx }) => {
+          const cellVal = (row[idx] || '').trim();
+          if (!cellVal || /^(free|open|available|-|no|x)$/i.test(cellVal)) return;
+          parsedSlots.push({
+            day: colDay,
+            start: startStr,
+            end: endStr,
+            title: cellVal,
+          });
+        });
+      }
+
+      if (parsedSlots.length > 0) return parsedSlots;
+    }
+
+    // Otherwise parse row-by-row schedule entries
+    rows.forEach((cells, index) => {
+      if (cells.length < 2) return;
+      const maybeDay = normalizeDay(cells[0]);
+      const lowerFirst = cells[0].toLowerCase();
+      if (index === 0 && (lowerFirst === 'day' || lowerFirst === 'hari')) return;
+
+      if (!maybeDay) return;
+
+      // Case 1: Day | Start | End | Optional Title
+      if (cells.length >= 3 && toMinutes(cells[1]) >= 0 && toMinutes(cells[2]) > toMinutes(cells[1])) {
+        const sStr = minutesToHHMM(toMinutes(cells[1]));
+        const eStr = minutesToHHMM(toMinutes(cells[2]));
+        const title = cells[3] || 'Timetable Slot';
+        parsedSlots.push({ day: maybeDay, start: sStr, end: eStr, title });
+        return;
+      }
+
+      // Case 2: Day | 09:00-11:00 | Optional Title
+      const rangeMatch = cells[1].match(
+        /(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)\s*[-–to]+\s*(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)/i
+      );
+      if (rangeMatch) {
+        const sStr = minutesToHHMM(toMinutes(rangeMatch[1]));
+        const eStr = minutesToHHMM(toMinutes(rangeMatch[2]));
+        const title = cells[2] || 'Timetable Slot';
+        if (sStr < eStr) {
+          parsedSlots.push({ day: maybeDay, start: sStr, end: eStr, title });
+        }
+      }
+    });
+
+    return parsedSlots;
+  };
+
+  const processImportedFile = async (file) => {
+    if (!file) return;
+    const lowerName = file.name.toLowerCase();
+    const text = await file.text();
+
+    let slots = [];
+    if (lowerName.endsWith('.ics')) {
+      slots = parseICSContent(text);
+    } else if (
+      lowerName.endsWith('.csv') ||
+      lowerName.endsWith('.tsv') ||
+      lowerName.endsWith('.txt')
+    ) {
+      slots = parseSpreadsheetContent(text);
+    } else {
+      alert('Please upload a .ics calendar file or a .csv / .tsv / .txt timetable spreadsheet.');
       return;
     }
 
-    const cleanName = participantName.trim() || 'Imported User';
-    setParticipantName(cleanName);
+    if (slots.length === 0) {
+      alert('No valid schedule slots could be read from that file.');
+      return;
+    }
 
     try {
       setSavingEvent(true);
-      const res = await fetch(`/api/event/${eventId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: cleanName, intervals: parsedSlots }),
-      });
-      if (res.ok) {
-        await fetchEventData();
-      }
+      await submitIntervalsForUser(participantName || 'Timetable Import', slots);
+      setImportStatus(`Imported ${slots.length} slot${slots.length === 1 ? '' : 's'} from ${file.name}.`);
+    } catch (err) {
+      console.error('Import error:', err);
+      alert(`Failed to import file: ${err.message}`);
     } finally {
       setSavingEvent(false);
     }
@@ -254,12 +413,15 @@ export default function EventPage({ params }) {
 
   const handleFileUpload = (e) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      parseICSContent(event.target.result);
-    };
-    reader.readAsText(file);
+    if (file) processImportedFile(file);
+    e.target.value = '';
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) processImportedFile(file);
   };
 
   const getSlotAvailability = (targetDay, slotTime) => {
@@ -314,23 +476,12 @@ export default function EventPage({ params }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <label className="px-3 py-1.5 rounded-full border border-[#DADCE0] bg-white hover:bg-[#F1F3F4] text-[#1F1F1F] font-medium text-xs cursor-pointer transition">
-              Import .ics
-              <input
-                type="file"
-                accept=".ics"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
-            </label>
-            <button
-              onClick={handleCopyLink}
-              className="px-3 py-1.5 rounded-full bg-[#1A73E8] hover:bg-[#1765CC] text-white font-medium text-xs transition"
-            >
-              {copied ? 'Copied' : 'Share'}
-            </button>
-          </div>
+          <button
+            onClick={handleCopyLink}
+            className="px-3 py-1.5 rounded-full bg-[#1A73E8] hover:bg-[#1765CC] text-white font-medium text-xs transition shrink-0"
+          >
+            {copied ? 'Copied' : 'Share link'}
+          </button>
         </div>
       </header>
 
@@ -384,7 +535,7 @@ export default function EventPage({ params }) {
                 Weekly Schedule
               </h2>
               <p className="text-[11px] sm:text-xs text-[#5F6368]">
-                Click any time cell to add an event.
+                Click any slot to open the event popup.
               </p>
             </div>
             <span className="text-[11px] text-[#5F6368] bg-[#F1F3F4] px-2.5 py-1 rounded-full font-medium shrink-0">
@@ -464,6 +615,63 @@ export default function EventPage({ params }) {
           )}
         </section>
 
+        {/* Import Calendar (.ics) or Spreadsheet Timetable */}
+        <section className="bg-white border border-[#E0E3E7] rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h2 className="text-sm sm:text-base font-medium text-[#1F1F1F]">
+                Import Calendar or Spreadsheet Timetable
+              </h2>
+              <p className="text-[11px] sm:text-xs text-[#5F6368]">
+                Drop a <span className="font-medium text-[#1F1F1F]">.ics</span> file or a timetable spreadsheet (<span className="font-medium text-[#1F1F1F]">.csv</span>, <span className="font-medium text-[#1F1F1F]">.tsv</span>, <span className="font-medium text-[#1F1F1F]">.txt</span>).
+              </p>
+            </div>
+            <input
+              type="text"
+              placeholder="Name for import (optional)"
+              value={participantName}
+              onChange={(e) => setParticipantName(e.target.value)}
+              className="w-full sm:w-52 px-3 py-1.5 rounded-lg border border-[#DADCE0] bg-white text-xs text-[#1F1F1F] placeholder:text-[#80868B] focus:outline-none focus:border-[#1A73E8]"
+            />
+          </div>
+
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={handleDrop}
+            className={`rounded-xl border-2 border-dashed p-4 sm:p-5 text-center transition ${
+              dragActive
+                ? 'border-[#1A73E8] bg-[#E8F0FE]'
+                : 'border-[#DADCE0] bg-[#F8FAFC]'
+            }`}
+          >
+            <p className="text-xs sm:text-sm font-medium text-[#1F1F1F]">
+              {savingEvent
+                ? 'Importing schedule...'
+                : 'Drag & drop .ics or timetable spreadsheet here'}
+            </p>
+            <p className="text-[11px] text-[#5F6368] mt-1">
+              Supports row format (<code className="bg-[#E8EAED] px-1 rounded">Mon, 09:00, 11:00, Class</code>) or grid format (<code className="bg-[#E8EAED] px-1 rounded">Time, Mon, Tue...</code>) ·{' '}
+              <label className="text-[#1A73E8] font-medium underline cursor-pointer">
+                browse file
+                <input
+                  type="file"
+                  accept=".ics,.csv,.tsv,.txt"
+                  onChange={handleFileUpload}
+                  className="hidden"
+                />
+              </label>
+            </p>
+          </div>
+
+          {importStatus && (
+            <p className="text-xs text-[#1967D2] font-medium">{importStatus}</p>
+          )}
+        </section>
+
         {/* Exact Start-to-End Windows */}
         <section className="bg-white border border-[#E0E3E7] rounded-2xl p-4 sm:p-5 space-y-3">
           <div>
@@ -514,7 +722,7 @@ export default function EventPage({ params }) {
             </div>
           ) : (
             <div className="rounded-xl bg-[#F8FAFC] border border-[#E0E3E7] p-4 text-center text-xs text-[#5F6368]">
-              No events yet. Click any slot on the calendar above to add one.
+              No events yet. Click any slot on the calendar above or import a file to add one.
             </div>
           )}
         </section>
