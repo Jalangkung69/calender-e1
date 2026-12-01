@@ -22,8 +22,8 @@ function formatTitle(id) {
 }
 
 function toMinutes(timeStr) {
-  if (!timeStr) return 0;
-  const cleaned = timeStr.trim();
+  if (!timeStr) return -1;
+  const cleaned = String(timeStr).trim();
   const ampmMatch = cleaned.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/i);
   if (ampmMatch) {
     let h = parseInt(ampmMatch[1], 10);
@@ -33,8 +33,15 @@ function toMinutes(timeStr) {
     if (period === 'am' && h === 12) h = 0;
     return h * 60 + m;
   }
-  const [h, m] = cleaned.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
+  const hmMatch = cleaned.match(/^(\d{1,2}):(\d{2})$/);
+  if (hmMatch) {
+    return parseInt(hmMatch[1], 10) * 60 + parseInt(hmMatch[2], 10);
+  }
+  const hOnly = cleaned.match(/^(\d{1,2})$/);
+  if (hOnly) {
+    return parseInt(hOnly[1], 10) * 60;
+  }
+  return -1;
 }
 
 function minutesToHHMM(totalMins) {
@@ -46,7 +53,7 @@ function minutesToHHMM(totalMins) {
 
 function normalizeDay(rawDay) {
   if (!rawDay) return null;
-  const d = rawDay.trim().toLowerCase();
+  const d = String(rawDay).trim().toLowerCase();
   if (d.startsWith('mon') || d === 'sen' || d === 'senin') return 'Mon';
   if (d.startsWith('tue') || d === 'sel' || d === 'selasa') return 'Tue';
   if (d.startsWith('wed') || d === 'rab' || d === 'rabu') return 'Wed';
@@ -58,7 +65,8 @@ function normalizeDay(rawDay) {
 }
 
 function addOneHour(timeStr) {
-  return minutesToHHMM(toMinutes(timeStr) + 60);
+  const base = toMinutes(timeStr);
+  return minutesToHHMM((base >= 0 ? base : 9 * 60) + 60);
 }
 
 // Ranks exact start-to-end windows without slicing into 15-min chunks
@@ -150,36 +158,41 @@ export default function EventPage({ params }) {
     setPopupOpen(true);
   };
 
-  const submitIntervalsForUser = async (userLabel, newSlots) => {
-    const cleanName = (userLabel || participantName).trim() || 'Guest';
-    setParticipantName(cleanName);
+  // Saves grouped submissions per person so multi-person spreadsheets work seamlessly
+  const submitGroupedEntries = async (entriesByPerson) => {
+    const currentSubmissions = eventSummary?.submissions || [];
 
-    const existingSub = eventSummary?.submissions?.find(
-      (s) => s.name.toLowerCase() === cleanName.toLowerCase()
-    );
+    for (const [personLabel, newSlots] of Object.entries(entriesByPerson)) {
+      if (!newSlots || newSlots.length === 0) continue;
+      const cleanName = personLabel.trim() || 'Guest';
 
-    const mergedIntervals = [
-      ...(existingSub?.intervals || []).map(({ day: d, start: s, end: en, title: t }) => ({
-        day: d,
-        start: s,
-        end: en,
-        ...(t ? { title: t } : {}),
-      })),
-      ...newSlots,
-    ];
+      const existingSub = currentSubmissions.find(
+        (s) => s.name.toLowerCase() === cleanName.toLowerCase()
+      );
 
-    const res = await fetch(`/api/event/${eventId}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: cleanName,
-        intervals: mergedIntervals,
-      }),
-    });
+      const mergedIntervals = [
+        ...(existingSub?.intervals || []).map(({ day: d, start: s, end: en, title: t }) => ({
+          day: d,
+          start: s,
+          end: en,
+          ...(t ? { title: t } : {}),
+        })),
+        ...newSlots,
+      ];
 
-    if (!res.ok) {
-      const errorText = await res.text();
-      throw new Error(errorText || 'Failed to save schedule');
+      const res = await fetch(`/api/event/${eventId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cleanName,
+          intervals: mergedIntervals,
+        }),
+      });
+
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(errorText || 'Failed to save schedule');
+      }
     }
 
     await fetchEventData();
@@ -192,7 +205,10 @@ export default function EventPage({ params }) {
       return;
     }
 
+    const cleanName = (popupUser || participantName).trim() || 'Guest';
     const cleanTitle = popupTitle.trim() || 'Available';
+    setParticipantName(cleanName);
+
     const newInterval = {
       day: popupDay,
       start: popupStart,
@@ -202,7 +218,7 @@ export default function EventPage({ params }) {
 
     try {
       setSavingEvent(true);
-      await submitIntervalsForUser(popupUser, [newInterval]);
+      await submitGroupedEntries({ [cleanName]: [newInterval] });
       setPopupOpen(false);
       setImportStatus(`Saved "${cleanTitle}" on ${popupDay} (${popupStart}–${popupEnd}).`);
     } catch (err) {
@@ -286,126 +302,237 @@ export default function EventPage({ params }) {
     return cells;
   };
 
-  // Supports both row format (Day, Start, End, Title / Day, 09:00-11:00, Title)
-  // and timetable matrix format (Time, Mon, Tue, Wed... with event/free cells)
-  const parseSpreadsheetContent = (text) => {
-    const rawLines = text
-      .split(/\r\n|\n|\r/)
-      .map((l) => l.trim())
-      .filter(Boolean);
+  const extractTimeRange = (rawRange) => {
+    if (!rawRange) return null;
+    const match = String(rawRange).match(
+      /(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)\s*[-–to]+\s*(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)/i
+    );
+    if (!match) return null;
+    const sMin = toMinutes(match[1]);
+    const eMin = toMinutes(match[2]);
+    if (sMin < 0 || eMin < 0 || sMin >= eMin) return null;
+    return { start: minutesToHHMM(sMin), end: minutesToHHMM(eMin) };
+  };
 
-    if (rawLines.length === 0) return [];
+  // Handles:
+  // Case 1: Multi-person rows (e.g., Name/Person, Day, Start, End, Title or Name, Day, 09:00-11:00, Title)
+  // Case 2: Class/timetable rows (Day, Start, End, Class or Day, 09:00-11:00, Class) OR matrix grid (Time, Mon, Tue...)
+  const parseSpreadsheetRows = (rows, defaultPerson) => {
+    const grouped = {};
+    const addSlot = (person, slot) => {
+      const key = (person || defaultPerson || 'Timetable').trim();
+      if (!grouped[key]) grouped[key] = [];
+      grouped[key].push(slot);
+    };
 
-    const rows = rawLines.map(splitSpreadsheetLine);
-    const parsedSlots = [];
+    const nonEmptyRows = rows
+      .map((r) => r.map((c) => (c == null ? '' : String(c).trim())))
+      .filter((r) => r.some(Boolean));
 
-    // Check if row 0 is a timetable grid header with days across columns
-    const headerDays = rows[0].map((cell) => normalizeDay(cell));
+    if (nonEmptyRows.length === 0) return grouped;
+
+    // Check if row 0 is a timetable matrix header with days across columns
+    const headerDays = nonEmptyRows[0].map((cell) => normalizeDay(cell));
     const dayColumnIndices = headerDays
       .map((d, idx) => (d ? { day: d, idx } : null))
       .filter(Boolean);
 
     if (dayColumnIndices.length >= 2) {
-      for (let r = 1; r < rows.length; r += 1) {
-        const row = rows[r];
-        const timeCell = row[0] || '';
-        const rangeMatch = timeCell.match(/(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)\s*[-–to]+\s*(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)/i);
-
-        let startStr = '';
-        let endStr = '';
-
-        if (rangeMatch) {
-          startStr = minutesToHHMM(toMinutes(rangeMatch[1]));
-          endStr = minutesToHHMM(toMinutes(rangeMatch[2]));
-        } else if (/^\d{1,2}(?::\d{2})?$/.test(timeCell)) {
-          const sMin = toMinutes(timeCell);
-          startStr = minutesToHHMM(sMin);
-          endStr = minutesToHHMM(sMin + 60);
+      let matrixCount = 0;
+      for (let r = 1; r < nonEmptyRows.length; r += 1) {
+        const row = nonEmptyRows[r];
+        let range = extractTimeRange(row[0]);
+        if (!range) {
+          const singleMin = toMinutes(row[0]);
+          if (singleMin >= 0) {
+            range = { start: minutesToHHMM(singleMin), end: minutesToHHMM(singleMin + 60) };
+          }
         }
-
-        if (!startStr || !endStr || startStr >= endStr) continue;
+        if (!range) continue;
 
         dayColumnIndices.forEach(({ day: colDay, idx }) => {
-          const cellVal = (row[idx] || '').trim();
+          const cellVal = row[idx] || '';
           if (!cellVal || /^(free|open|available|-|no|x)$/i.test(cellVal)) return;
-          parsedSlots.push({
+          addSlot(defaultPerson || 'Class Timetable', {
             day: colDay,
-            start: startStr,
-            end: endStr,
+            start: range.start,
+            end: range.end,
             title: cellVal,
           });
+          matrixCount += 1;
         });
       }
-
-      if (parsedSlots.length > 0) return parsedSlots;
+      if (matrixCount > 0) return grouped;
     }
 
-    // Otherwise parse row-by-row schedule entries
-    rows.forEach((cells, index) => {
-      if (cells.length < 2) return;
-      const maybeDay = normalizeDay(cells[0]);
-      const lowerFirst = cells[0].toLowerCase();
-      if (index === 0 && (lowerFirst === 'day' || lowerFirst === 'hari')) return;
+    // Detect header row to locate person, day, start, end, and title columns
+    const firstLower = nonEmptyRows[0].map((c) => c.toLowerCase());
+    const hasHeader = firstLower.some((c) =>
+      ['name', 'person', 'member', 'user', 'student', 'nama', 'day', 'hari', 'start', 'mulai', 'time', 'waktu'].includes(c)
+    );
 
-      if (!maybeDay) return;
+    const personCol = hasHeader
+      ? firstLower.findIndex((c) => ['name', 'person', 'member', 'user', 'student', 'nama'].includes(c))
+      : -1;
+    const dayCol = hasHeader
+      ? firstLower.findIndex((c) => ['day', 'hari'].includes(c))
+      : -1;
+    const startCol = hasHeader
+      ? firstLower.findIndex((c) => ['start', 'from', 'mulai', 'jam mulai'].includes(c))
+      : -1;
+    const endCol = hasHeader
+      ? firstLower.findIndex((c) => ['end', 'to', 'selesai', 'jam selesai'].includes(c))
+      : -1;
+    const timeRangeCol = hasHeader
+      ? firstLower.findIndex((c) => ['time', 'waktu', 'slot', 'range', 'jam'].includes(c))
+      : -1;
+    const titleCol = hasHeader
+      ? firstLower.findIndex((c) => ['title', 'event', 'class', 'subject', 'course', 'activity', 'label', 'matkul', 'kelas'].includes(c))
+      : -1;
 
-      // Case 1: Day | Start | End | Optional Title
-      if (cells.length >= 3 && toMinutes(cells[1]) >= 0 && toMinutes(cells[2]) > toMinutes(cells[1])) {
-        const sStr = minutesToHHMM(toMinutes(cells[1]));
-        const eStr = minutesToHHMM(toMinutes(cells[2]));
-        const title = cells[3] || 'Timetable Slot';
-        parsedSlots.push({ day: maybeDay, start: sStr, end: eStr, title });
-        return;
-      }
+    const startRowIdx = hasHeader ? 1 : 0;
 
-      // Case 2: Day | 09:00-11:00 | Optional Title
-      const rangeMatch = cells[1].match(
-        /(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)\s*[-–to]+\s*(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)/i
-      );
-      if (rangeMatch) {
-        const sStr = minutesToHHMM(toMinutes(rangeMatch[1]));
-        const eStr = minutesToHHMM(toMinutes(rangeMatch[2]));
-        const title = cells[2] || 'Timetable Slot';
-        if (sStr < eStr) {
-          parsedSlots.push({ day: maybeDay, start: sStr, end: eStr, title });
+    for (let i = startRowIdx; i < nonEmptyRows.length; i += 1) {
+      const cells = nonEmptyRows[i];
+
+      let rowPerson = personCol >= 0 ? cells[personCol] : '';
+      let rowDay = dayCol >= 0 ? normalizeDay(cells[dayCol]) : null;
+      let startStr = '';
+      let endStr = '';
+      let rowTitle = titleCol >= 0 ? cells[titleCol] : '';
+
+      if (!rowDay) {
+        // Fallback positional scan: find first day-like cell
+        const foundDayIdx = cells.findIndex((c) => normalizeDay(c) !== null);
+        if (foundDayIdx >= 0) {
+          rowDay = normalizeDay(cells[foundDayIdx]);
+          if (foundDayIdx > 0 && !rowPerson) {
+            rowPerson = cells[0];
+          }
+          const rest = cells.filter((_, idx) => idx !== foundDayIdx && idx !== (foundDayIdx > 0 ? 0 : -1));
+          const rangeFromRest = rest.map(extractTimeRange).find(Boolean);
+          if (rangeFromRest) {
+            startStr = rangeFromRest.start;
+            endStr = rangeFromRest.end;
+            if (!rowTitle) {
+              rowTitle = rest.find((c) => !extractTimeRange(c)) || 'Schedule';
+            }
+          } else if (rest.length >= 2) {
+            const sMin = toMinutes(rest[0]);
+            const eMin = toMinutes(rest[1]);
+            if (sMin >= 0 && eMin > sMin) {
+              startStr = minutesToHHMM(sMin);
+              endStr = minutesToHHMM(eMin);
+              if (!rowTitle) rowTitle = rest[2] || 'Schedule';
+            }
+          }
+        }
+      } else {
+        if (startCol >= 0 && endCol >= 0) {
+          const sMin = toMinutes(cells[startCol]);
+          const eMin = toMinutes(cells[endCol]);
+          if (sMin >= 0 && eMin > sMin) {
+            startStr = minutesToHHMM(sMin);
+            endStr = minutesToHHMM(eMin);
+          }
+        }
+        if ((!startStr || !endStr) && timeRangeCol >= 0) {
+          const r = extractTimeRange(cells[timeRangeCol]);
+          if (r) {
+            startStr = r.start;
+            endStr = r.end;
+          }
+        }
+        if ((!startStr || !endStr)) {
+          const r = cells.map(extractTimeRange).find(Boolean);
+          if (r) {
+            startStr = r.start;
+            endStr = r.end;
+          }
+        }
+        if (!rowTitle) {
+          rowTitle = cells.find(
+            (c, idx) =>
+              idx !== personCol &&
+              idx !== dayCol &&
+              idx !== startCol &&
+              idx !== endCol &&
+              idx !== timeRangeCol &&
+              c &&
+              toMinutes(c) < 0 &&
+              !extractTimeRange(c)
+          ) || 'Schedule';
         }
       }
-    });
 
-    return parsedSlots;
+      if (rowDay && startStr && endStr && startStr < endStr) {
+        addSlot(rowPerson || defaultPerson || 'Schedule', {
+          day: rowDay,
+          start: startStr,
+          end: endStr,
+          title: rowTitle || 'Schedule',
+        });
+      }
+    }
+
+    return grouped;
   };
 
   const processImportedFile = async (file) => {
     if (!file) return;
     const lowerName = file.name.toLowerCase();
-    const text = await file.text();
-
-    let slots = [];
-    if (lowerName.endsWith('.ics')) {
-      slots = parseICSContent(text);
-    } else if (
-      lowerName.endsWith('.csv') ||
-      lowerName.endsWith('.tsv') ||
-      lowerName.endsWith('.txt')
-    ) {
-      slots = parseSpreadsheetContent(text);
-    } else {
-      alert('Please upload a .ics calendar file or a .csv / .tsv / .txt timetable spreadsheet.');
-      return;
-    }
-
-    if (slots.length === 0) {
-      alert('No valid schedule slots could be read from that file.');
-      return;
-    }
 
     try {
       setSavingEvent(true);
-      await submitIntervalsForUser(participantName || 'Timetable Import', slots);
-      setImportStatus(`Imported ${slots.length} slot${slots.length === 1 ? '' : 's'} from ${file.name}.`);
+      let grouped = {};
+      let totalSlots = 0;
+
+      if (lowerName.endsWith('.ics')) {
+        const text = await file.text();
+        const slots = parseICSContent(text);
+        const person = participantName.trim() || 'Calendar Import';
+        if (slots.length > 0) grouped[person] = slots;
+        totalSlots = slots.length;
+      } else if (
+        lowerName.endsWith('.xlsx') ||
+        lowerName.endsWith('.xls') ||
+        lowerName.endsWith('.ods')
+      ) {
+        // Dynamically loads 'xlsx' if installed in the project
+        const XLSX = await import('xlsx');
+        const buffer = await file.arrayBuffer();
+        const workbook = XLSX.read(buffer, { type: 'array' });
+        const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, raw: false });
+        grouped = parseSpreadsheetRows(rows, participantName.trim() || file.name.replace(/\.[^.]+$/, ''));
+        totalSlots = Object.values(grouped).reduce((acc, arr) => acc + arr.length, 0);
+      } else if (
+        lowerName.endsWith('.csv') ||
+        lowerName.endsWith('.tsv') ||
+        lowerName.endsWith('.txt')
+      ) {
+        const text = await file.text();
+        const rows = text.split(/\r\n|\n|\r/).map(splitSpreadsheetLine);
+        grouped = parseSpreadsheetRows(rows, participantName.trim() || file.name.replace(/\.[^.]+$/, ''));
+        totalSlots = Object.values(grouped).reduce((acc, arr) => acc + arr.length, 0);
+      } else {
+        alert('Please upload a .ics calendar file or a spreadsheet (.xlsx, .csv, .tsv, .txt).');
+        return;
+      }
+
+      if (totalSlots === 0) {
+        alert('No valid schedule slots could be read from that file.');
+        return;
+      }
+
+      await submitGroupedEntries(grouped);
+      const peopleCount = Object.keys(grouped).length;
+      setImportStatus(
+        `Imported ${totalSlots} slot${totalSlots === 1 ? '' : 's'} across ${peopleCount} ${peopleCount === 1 ? 'person/schedule' : 'people/schedules'} from ${file.name}.`
+      );
     } catch (err) {
       console.error('Import error:', err);
-      alert(`Failed to import file: ${err.message}`);
+      alert(`Could not read file: ${err.message}. If uploading .xlsx, make sure the "xlsx" package is installed or export as .csv.`);
     } finally {
       setSavingEvent(false);
     }
@@ -460,378 +587,4 @@ export default function EventPage({ params }) {
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#1F1F1F] overflow-x-hidden">
       {/* Top Bar */}
-      <header className="sticky top-0 z-20 bg-white border-b border-[#E0E3E7] px-3 sm:px-6 py-3">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#1A73E8] text-white font-bold text-xs flex items-center justify-center shrink-0">
-              {new Date().getDate()}
-            </div>
-            <div className="min-w-0">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#5F6368]">
-                Calendar
-              </div>
-              <h1 className="text-sm sm:text-lg font-medium text-[#1F1F1F] truncate">
-                {formatTitle(eventId)}
-              </h1>
-            </div>
-          </div>
-
-          <button
-            onClick={handleCopyLink}
-            className="px-3 py-1.5 rounded-full bg-[#1A73E8] hover:bg-[#1765CC] text-white font-medium text-xs transition shrink-0"
-          >
-            {copied ? 'Copied' : 'Share link'}
-          </button>
-        </div>
-      </header>
-
-      <main className="max-w-5xl mx-auto px-2.5 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-6">
-        {/* Best Free Time Banner */}
-        {bestWindows.length > 0 && (
-          <section className="bg-white border border-[#D2E3FC] rounded-2xl p-4 sm:p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#E8F0FE] text-[#1967D2] text-xs font-bold">
-                  ★
-                </span>
-                <h2 className="text-sm sm:text-base font-medium text-[#1F1F1F]">
-                  Best Free Time
-                </h2>
-              </div>
-              <span className="px-2.5 py-0.5 rounded-full bg-[#E8F0FE] text-[#1967D2] text-[11px] font-medium">
-                {bestWindows[0].isPerfect
-                  ? 'Everyone free'
-                  : `${bestWindows[0].count}/${eventSummary.totalParticipants} free`}
-              </span>
-            </div>
-
-            <div className="rounded-xl bg-[#F8FAFC] border border-[#E0E3E7] p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <div>
-                <div className="text-base sm:text-xl font-normal text-[#1F1F1F] tabular-nums">
-                  {bestWindows[0].day} · {bestWindows[0].start} – {bestWindows[0].end}
-                </div>
-                <div className="text-xs text-[#5F6368] mt-0.5">
-                  {formatDuration(bestWindows[0].durationMinutes)} · Free: {bestWindows[0].users.join(', ')}
-                </div>
-              </div>
-
-              {bestWindows.length > 1 && (
-                <div className="text-[11px] text-[#5F6368] sm:text-right tabular-nums">
-                  <div className="font-medium text-[#1F1F1F]">Next best</div>
-                  <div>
-                    {bestWindows[1].day} · {bestWindows[1].start} – {bestWindows[1].end} ({bestWindows[1].count}/{eventSummary.totalParticipants})
-                  </div>
-                </div>
-              )}
-            </div>
-          </section>
-        )}
-
-        {/* Clickable Calendar Grid */}
-        <section className="bg-white border border-[#E0E3E7] rounded-2xl p-3 sm:p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E0E3E7]">
-            <div>
-              <h2 className="text-sm sm:text-base font-medium text-[#1F1F1F]">
-                Weekly Schedule
-              </h2>
-              <p className="text-[11px] sm:text-xs text-[#5F6368]">
-                Click any slot to open the event popup.
-              </p>
-            </div>
-            <span className="text-[11px] text-[#5F6368] bg-[#F1F3F4] px-2.5 py-1 rounded-full font-medium shrink-0">
-              {eventSummary?.totalParticipants || 0} {eventSummary?.totalParticipants === 1 ? 'person' : 'people'}
-            </span>
-          </div>
-
-          {loading ? (
-            <div className="py-10 text-center text-xs text-[#5F6368]">
-              Loading calendar...
-            </div>
-          ) : (
-            <div className="w-full">
-              <div className="grid grid-cols-[42px_repeat(7,minmax(0,1fr))] sm:grid-cols-[54px_repeat(7,minmax(0,1fr))] gap-1 pb-2 border-b border-[#E0E3E7] text-center">
-                <div className="text-[10px] text-[#5F6368] self-end">Time</div>
-                {DAYS.map((d) => (
-                  <div
-                    key={d}
-                    className="text-[10px] sm:text-[11px] font-medium uppercase text-[#5F6368]"
-                  >
-                    {d}
-                  </div>
-                ))}
-              </div>
-
-              <div className="divide-y divide-[#F1F3F4]">
-                {TIME_SLOTS.map((time) => (
-                  <div
-                    key={time}
-                    className="grid grid-cols-[42px_repeat(7,minmax(0,1fr))] sm:grid-cols-[54px_repeat(7,minmax(0,1fr))] gap-1 py-1 items-center"
-                  >
-                    <div className="text-[9px] sm:text-[11px] text-[#5F6368] text-right pr-1 tabular-nums">
-                      {time}
-                    </div>
-                    {DAYS.map((d) => {
-                      const { count, users, titles } = getSlotAvailability(d, time);
-                      const total = eventSummary?.totalParticipants || 0;
-                      const ratio = total > 0 ? count / total : 0;
-
-                      let cellStyle =
-                        'bg-[#F8FAFC] hover:bg-[#E8F0FE] text-[#9AA0A6] border-[#F1F3F4]';
-                      if (count > 0) {
-                        if (ratio === 1) {
-                          cellStyle =
-                            'bg-[#1A73E8] hover:bg-[#1765CC] text-white font-semibold border-[#1A73E8]';
-                        } else if (ratio >= 0.5) {
-                          cellStyle =
-                            'bg-[#8AB4F8] hover:bg-[#669DF6] text-[#174EA6] font-semibold border-[#8AB4F8]';
-                        } else {
-                          cellStyle =
-                            'bg-[#D2E3FC] hover:bg-[#AECBFA] text-[#1967D2] font-medium border-[#D2E3FC]';
-                        }
-                      }
-
-                      const label = titles.length > 0 ? titles[0] : `${count}/${total}`;
-
-                      return (
-                        <button
-                          key={d}
-                          type="button"
-                          onClick={() => openSlotPopup(d, time)}
-                          title={
-                            count > 0
-                              ? `${d} ${time} · ${count}/${total} free (${users.join(', ')}) — Click to add event`
-                              : `Click to add event on ${d} at ${time}`
-                          }
-                          className={`h-8 sm:h-9 rounded-md border text-[9px] sm:text-[11px] px-1 flex items-center justify-center truncate tabular-nums select-none transition cursor-pointer ${cellStyle}`}
-                        >
-                          {count > 0 ? label : '+'}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Import Calendar (.ics) or Spreadsheet Timetable */}
-        <section className="bg-white border border-[#E0E3E7] rounded-2xl p-4 sm:p-5 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <div>
-              <h2 className="text-sm sm:text-base font-medium text-[#1F1F1F]">
-                Import Calendar or Spreadsheet Timetable
-              </h2>
-              <p className="text-[11px] sm:text-xs text-[#5F6368]">
-                Drop a <span className="font-medium text-[#1F1F1F]">.ics</span> file or a timetable spreadsheet (<span className="font-medium text-[#1F1F1F]">.csv</span>, <span className="font-medium text-[#1F1F1F]">.tsv</span>, <span className="font-medium text-[#1F1F1F]">.txt</span>).
-              </p>
-            </div>
-            <input
-              type="text"
-              placeholder="Name for import (optional)"
-              value={participantName}
-              onChange={(e) => setParticipantName(e.target.value)}
-              className="w-full sm:w-52 px-3 py-1.5 rounded-lg border border-[#DADCE0] bg-white text-xs text-[#1F1F1F] placeholder:text-[#80868B] focus:outline-none focus:border-[#1A73E8]"
-            />
-          </div>
-
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragActive(true);
-            }}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={handleDrop}
-            className={`rounded-xl border-2 border-dashed p-4 sm:p-5 text-center transition ${
-              dragActive
-                ? 'border-[#1A73E8] bg-[#E8F0FE]'
-                : 'border-[#DADCE0] bg-[#F8FAFC]'
-            }`}
-          >
-            <p className="text-xs sm:text-sm font-medium text-[#1F1F1F]">
-              {savingEvent
-                ? 'Importing schedule...'
-                : 'Drag & drop .ics or timetable spreadsheet here'}
-            </p>
-            <p className="text-[11px] text-[#5F6368] mt-1">
-              Supports row format (<code className="bg-[#E8EAED] px-1 rounded">Mon, 09:00, 11:00, Class</code>) or grid format (<code className="bg-[#E8EAED] px-1 rounded">Time, Mon, Tue...</code>) ·{' '}
-              <label className="text-[#1A73E8] font-medium underline cursor-pointer">
-                browse file
-                <input
-                  type="file"
-                  accept=".ics,.csv,.tsv,.txt"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-              </label>
-            </p>
-          </div>
-
-          {importStatus && (
-            <p className="text-xs text-[#1967D2] font-medium">{importStatus}</p>
-          )}
-        </section>
-
-        {/* Exact Start-to-End Windows */}
-        <section className="bg-white border border-[#E0E3E7] rounded-2xl p-4 sm:p-5 space-y-3">
-          <div>
-            <h2 className="text-sm sm:text-base font-medium text-[#1F1F1F]">
-              Available Windows
-            </h2>
-            <p className="text-[11px] sm:text-xs text-[#5F6368]">
-              Exact start and end times without 15-minute splitting.
-            </p>
-          </div>
-
-          {loading ? (
-            <p className="text-xs text-[#5F6368]">Loading windows...</p>
-          ) : eventSummary?.overlaps?.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {eventSummary.overlaps.map((item, idx) => {
-                const isFull = item.count === eventSummary.totalParticipants;
-
-                return (
-                  <div
-                    key={idx}
-                    className={`rounded-xl border p-3 flex items-start justify-between gap-2 ${
-                      isFull
-                        ? 'bg-[#E8F0FE]/60 border-[#AECBFA]'
-                        : 'bg-[#F8FAFC] border-[#E0E3E7]'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-medium text-[#1F1F1F] tabular-nums">
-                        {item.day} · {item.start} – {item.end}
-                      </div>
-                      <div className="text-[11px] text-[#5F6368] mt-0.5 truncate">
-                        Free: {item.users.join(', ')}
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${
-                        isFull
-                          ? 'bg-[#1A73E8] text-white'
-                          : 'bg-white border border-[#DADCE0] text-[#5F6368]'
-                      }`}
-                    >
-                      {item.count}/{eventSummary.totalParticipants}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="rounded-xl bg-[#F8FAFC] border border-[#E0E3E7] p-4 text-center text-xs text-[#5F6368]">
-              No events yet. Click any slot on the calendar above or import a file to add one.
-            </div>
-          )}
-        </section>
-      </main>
-
-      {/* Click-to-Create Event Popup */}
-      {popupOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4"
-          onClick={() => setPopupOpen(false)}
-        >
-          <form
-            onSubmit={handleCreateEventFromPopup}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white rounded-2xl border border-[#E0E3E7] shadow-xl p-5 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[#5F6368]">New Event</span>
-              <button
-                type="button"
-                onClick={() => setPopupOpen(false)}
-                className="w-7 h-7 rounded-full hover:bg-[#F1F3F4] text-[#5F6368] flex items-center justify-center text-base leading-none"
-                aria-label="Close"
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <input
-                type="text"
-                autoFocus
-                placeholder="Event name (e.g. Study session)"
-                value={popupTitle}
-                onChange={(e) => setPopupTitle(e.target.value)}
-                className="w-full pb-2 border-b-2 border-[#1A73E8] bg-transparent text-base text-[#1F1F1F] placeholder:text-[#80868B] focus:outline-none"
-              />
-
-              <input
-                type="text"
-                placeholder="Your name (optional)"
-                value={popupUser}
-                onChange={(e) => setPopupUser(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[#DADCE0] bg-white text-xs text-[#1F1F1F] placeholder:text-[#80868B] focus:outline-none focus:border-[#1A73E8]"
-              />
-            </div>
-
-            <div className="rounded-xl bg-[#F8FAFC] border border-[#E0E3E7] p-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-medium text-[#5F6368] mb-1">
-                    Day
-                  </label>
-                  <select
-                    value={popupDay}
-                    onChange={(e) => setPopupDay(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-[#DADCE0] bg-white text-xs text-[#1F1F1F] focus:outline-none focus:border-[#1A73E8]"
-                  >
-                    {DAYS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-[#5F6368] mb-1">
-                    Start
-                  </label>
-                  <input
-                    type="time"
-                    value={popupStart}
-                    onChange={(e) => setPopupStart(e.target.value)}
-                    className="w-full px-2 py-2 rounded-lg border border-[#DADCE0] bg-white text-xs text-[#1F1F1F] focus:outline-none focus:border-[#1A73E8]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-[#5F6368] mb-1">
-                    End
-                  </label>
-                  <input
-                    type="time"
-                    value={popupEnd}
-                    onChange={(e) => setPopupEnd(e.target.value)}
-                    className="w-full px-2 py-2 rounded-lg border border-[#DADCE0] bg-white text-xs text-[#1F1F1F] focus:outline-none focus:border-[#1A73E8]"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setPopupOpen(false)}
-                className="px-4 py-2 rounded-full text-xs font-medium text-[#1F1F1F] hover:bg-[#F1F3F4] transition"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingEvent}
-                className="px-5 py-2 rounded-full bg-[#1A73E8] hover:bg-[#1765CC] text-white text-xs font-medium transition disabled:opacity-50"
-              >
-                {savingEvent ? 'Saving...' : 'Save'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-    </div>
-  );
-}
+      <header className="sticky top-0 z-20 bg-white border-b border-[#E0E3E7] px-
