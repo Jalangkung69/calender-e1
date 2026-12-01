@@ -21,6 +21,12 @@ function formatTitle(id) {
   return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' ');
 }
 
+function addOneHour(timeStr) {
+  const [h, m] = timeStr.split(':').map(Number);
+  const nextH = Math.min(23, h + 1);
+  return `${String(nextH).padStart(2, '0')}:${String(m || 0).padStart(2, '0')}`;
+}
+
 function getBestTimeWindows(overlaps, totalParticipants) {
   if (!overlaps || overlaps.length === 0 || !totalParticipants) return [];
 
@@ -61,6 +67,13 @@ export default function EventPage({ params }) {
   const [submitting, setSubmitting] = useState(false);
   const [dragActive, setDragActive] = useState(false);
 
+  // Google Calendar-style click-to-create popup state
+  const [popupOpen, setPopupOpen] = useState(false);
+  const [popupTitle, setPopupTitle] = useState('');
+  const [popupDay, setPopupDay] = useState('Mon');
+  const [popupStart, setPopupStart] = useState('09:00');
+  const [popupEnd, setPopupEnd] = useState('10:00');
+
   const fetchEventData = async () => {
     try {
       setLoading(true);
@@ -89,12 +102,40 @@ export default function EventPage({ params }) {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const openSlotPopup = (targetDay, slotTime) => {
+    setPopupDay(targetDay);
+    setPopupStart(slotTime);
+    setPopupEnd(addOneHour(slotTime));
+    setPopupTitle('');
+    setPopupOpen(true);
+  };
+
+  const handleSavePopupEvent = (e) => {
+    e.preventDefault();
+    if (popupStart >= popupEnd) {
+      alert('End time must be later than start time.');
+      return;
+    }
+
+    const cleanTitle = popupTitle.trim() || 'Available';
+    setUserIntervals((prev) => [
+      ...prev,
+      {
+        day: popupDay,
+        start: popupStart,
+        end: popupEnd,
+        title: cleanTitle,
+      },
+    ]);
+    setPopupOpen(false);
+  };
+
   const handleAddWindow = () => {
     if (start >= end) {
       alert('Start time must be earlier than end time.');
       return;
     }
-    setUserIntervals([...userIntervals, { day, start, end }]);
+    setUserIntervals([...userIntervals, { day, start, end, title: 'Available' }]);
   };
 
   const handleRemoveWindow = (index) => {
@@ -108,18 +149,21 @@ export default function EventPage({ params }) {
         day: d,
         start: '09:00',
         end: '17:00',
+        title: 'Workday',
       }));
     } else if (presetType === 'evenings') {
       newSlots = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((d) => ({
         day: d,
         start: '17:00',
         end: '21:00',
+        title: 'Evening',
       }));
     } else if (presetType === 'weekend') {
       newSlots = ['Sat', 'Sun'].map((d) => ({
         day: d,
         start: '10:00',
         end: '16:00',
+        title: 'Weekend',
       }));
     }
 
@@ -136,6 +180,7 @@ export default function EventPage({ params }) {
     let inEvent = false;
     let dtStartRaw = '';
     let dtEndRaw = '';
+    let summaryRaw = '';
 
     const parseDateStr = (raw) => {
       if (!raw) return null;
@@ -153,6 +198,7 @@ export default function EventPage({ params }) {
         inEvent = true;
         dtStartRaw = '';
         dtEndRaw = '';
+        summaryRaw = '';
       } else if (line.startsWith('END:VEVENT')) {
         if (dtStartRaw && dtEndRaw) {
           const sDate = parseDateStr(dtStartRaw);
@@ -162,8 +208,9 @@ export default function EventPage({ params }) {
             const dayName = DAY_MAP[sDate.getDay()];
             const sTime = sDate.toTimeString().substring(0, 5);
             const eTime = eDate.toTimeString().substring(0, 5);
+            const title = summaryRaw ? summaryRaw.replace(/^SUMMARY:?/i, '').trim() : 'Imported';
             if (sTime < eTime) {
-              parsedSlots.push({ day: dayName, start: sTime, end: eTime });
+              parsedSlots.push({ day: dayName, start: sTime, end: eTime, title });
             }
           }
         }
@@ -171,6 +218,7 @@ export default function EventPage({ params }) {
       } else if (inEvent) {
         if (line.startsWith('DTSTART')) dtStartRaw = line;
         if (line.startsWith('DTEND')) dtEndRaw = line;
+        if (line.startsWith('SUMMARY')) summaryRaw = line;
       }
     });
 
@@ -221,12 +269,18 @@ export default function EventPage({ params }) {
       return;
     }
 
+    const sanitizedIntervals = userIntervals.map(({ day: d, start: s, end: e }) => ({
+      day: d,
+      start: s,
+      end: e,
+    }));
+
     try {
       setSubmitting(true);
       const res = await fetch(`/api/event/${eventId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, intervals: userIntervals }),
+        body: JSON.stringify({ name, intervals: sanitizedIntervals }),
       });
 
       if (!res.ok) {
@@ -265,6 +319,16 @@ export default function EventPage({ params }) {
     });
 
     return { count: availableUsers.size, users: Array.from(availableUsers) };
+  };
+
+  const isDraftSlotSelected = (targetDay, slotTime) => {
+    const slotMinutes = parseInt(slotTime.split(':')[0]) * 60;
+    return userIntervals.some((inv) => {
+      if (inv.day !== targetDay) return false;
+      const startMin = parseInt(inv.start.split(':')[0]) * 60 + parseInt(inv.start.split(':')[1]);
+      const endMin = parseInt(inv.end.split(':')[0]) * 60 + parseInt(inv.end.split(':')[1]);
+      return slotMinutes >= startMin && slotMinutes < endMin;
+    });
   };
 
   const bestWindows = getBestTimeWindows(eventSummary?.overlaps, eventSummary?.totalParticipants);
@@ -339,7 +403,7 @@ export default function EventPage({ params }) {
           </section>
         )}
 
-        {/* Main Workspace: Calendar Grid + Availability Controls */}
+        {/* Main Workspace: Clickable Calendar Grid + Availability Controls */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
           {/* Left / Main: Calendar Week Grid */}
           <section className="lg:col-span-8 bg-white border border-[#E0E3E7] rounded-2xl p-3 sm:p-5 shadow-2xs space-y-3">
@@ -349,14 +413,12 @@ export default function EventPage({ params }) {
                   Weekly Availability
                 </h2>
                 <p className="text-[11px] sm:text-xs text-[#5F6368]">
-                  Deeper blue means more people are free.
+                  Click any time slot to add an event popup. Darker blue = more people free.
                 </p>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="text-[11px] text-[#5F6368] bg-[#F1F3F4] px-2.5 py-1 rounded-full font-medium">
-                  {eventSummary?.totalParticipants || 0} {eventSummary?.totalParticipants === 1 ? 'person' : 'people'}
-                </span>
-              </div>
+              <span className="text-[11px] text-[#5F6368] bg-[#F1F3F4] px-2.5 py-1 rounded-full font-medium shrink-0">
+                {eventSummary?.totalParticipants || 0} {eventSummary?.totalParticipants === 1 ? 'person' : 'people'}
+              </span>
             </div>
 
             {loading ? (
@@ -389,32 +451,43 @@ export default function EventPage({ params }) {
                       </div>
                       {DAYS.map((d) => {
                         const { count, users } = getSlotAvailability(d, time);
+                        const draftSelected = isDraftSlotSelected(d, time);
                         const total = eventSummary?.totalParticipants || 0;
                         const ratio = total > 0 ? count / total : 0;
 
-                        let cellStyle = 'bg-[#F8FAFC] text-[#9AA0A6] border-[#F1F3F4]';
+                        let cellStyle =
+                          'bg-[#F8FAFC] hover:bg-[#E8F0FE]/60 text-[#9AA0A6] border-[#F1F3F4]';
                         if (count > 0) {
                           if (ratio === 1) {
-                            cellStyle = 'bg-[#1A73E8] text-white font-semibold border-[#1A73E8]';
+                            cellStyle =
+                              'bg-[#1A73E8] hover:bg-[#1765CC] text-white font-semibold border-[#1A73E8]';
                           } else if (ratio >= 0.5) {
-                            cellStyle = 'bg-[#8AB4F8] text-[#174EA6] font-semibold border-[#8AB4F8]';
+                            cellStyle =
+                              'bg-[#8AB4F8] hover:bg-[#669DF6] text-[#174EA6] font-semibold border-[#8AB4F8]';
                           } else {
-                            cellStyle = 'bg-[#D2E3FC] text-[#1967D2] font-medium border-[#D2E3FC]';
+                            cellStyle =
+                              'bg-[#D2E3FC] hover:bg-[#AECBFA] text-[#1967D2] font-medium border-[#D2E3FC]';
                           }
                         }
 
+                        if (draftSelected) {
+                          cellStyle += ' ring-2 ring-[#1A73E8] ring-offset-1';
+                        }
+
                         return (
-                          <div
+                          <button
                             key={d}
+                            type="button"
+                            onClick={() => openSlotPopup(d, time)}
                             title={
                               count > 0
-                                ? `${d} ${time} · ${count}/${total} free: ${users.join(', ')}`
-                                : `${d} ${time} · No one marked free`
+                                ? `Click to add event · ${d} ${time} · ${count}/${total} free: ${users.join(', ')}`
+                                : `Click to add event on ${d} at ${time}`
                             }
-                            className={`h-7 sm:h-8 rounded-md border text-[9px] sm:text-[11px] flex items-center justify-center tabular-nums select-none transition ${cellStyle}`}
+                            className={`h-7 sm:h-8 rounded-md border text-[9px] sm:text-[11px] flex items-center justify-center tabular-nums select-none transition cursor-pointer ${cellStyle}`}
                           >
-                            {count > 0 ? `${count}/${total}` : '·'}
-                          </div>
+                            {count > 0 ? `${count}/${total}` : draftSelected ? '+' : '·'}
+                          </button>
                         );
                       })}
                     </div>
@@ -431,7 +504,7 @@ export default function EventPage({ params }) {
                 Add your availability
               </h2>
               <p className="text-xs text-[#5F6368] mt-0.5">
-                Pick times manually, use a preset, or upload an .ics file.
+                Click a grid slot, pick times manually, use a preset, or upload an .ics file.
               </p>
             </div>
 
@@ -516,141 +589,4 @@ export default function EventPage({ params }) {
               <button
                 type="button"
                 onClick={handleAddWindow}
-                className="w-full py-1.5 rounded-lg border border-[#DADCE0] bg-white hover:bg-[#F1F3F4] text-[#1A73E8] font-medium text-xs transition"
-              >
-                + Add time block
-              </button>
-            </div>
-
-            {/* .ics Import */}
-            <div
-              onDragOver={(e) => { e.preventDefault(); setDragActive(true); }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={handleDrop}
-              className={`rounded-xl border border-dashed p-3 text-center transition ${
-                dragActive
-                  ? 'border-[#1A73E8] bg-[#E8F0FE]'
-                  : 'border-[#DADCE0] bg-[#F8FAFC]'
-              }`}
-            >
-              <p className="text-[11px] font-medium text-[#1F1F1F]">
-                Import .ics calendar file
-              </p>
-              <p className="text-[10px] text-[#5F6368] mt-0.5">
-                Drop file here or{' '}
-                <label className="text-[#1A73E8] font-medium underline cursor-pointer">
-                  choose file
-                  <input
-                    type="file"
-                    accept=".ics"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
-                </label>
-              </p>
-            </div>
-
-            {/* Pending Slots */}
-            {userIntervals.length > 0 && (
-              <div className="space-y-1.5 pt-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-medium text-[#1F1F1F]">
-                    Added blocks ({userIntervals.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setUserIntervals([])}
-                    className="text-[#5F6368] hover:text-[#1F1F1F]"
-                  >
-                    Clear
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                  {userIntervals.map((item, idx) => (
-                    <span
-                      key={idx}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#E8F0FE] text-[#1967D2] text-[11px] font-medium"
-                    >
-                      {item.day} {item.start}–{item.end}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveWindow(idx)}
-                        className="hover:text-[#174EA6] font-bold"
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={submitting}
-              className="w-full py-2.5 rounded-full bg-[#1A73E8] hover:bg-[#1765CC] text-white font-medium text-xs sm:text-sm transition disabled:opacity-50"
-            >
-              {submitting ? 'Saving...' : 'Save availability'}
-            </button>
-          </section>
-        </div>
-
-        {/* Continuous Overlap Windows */}
-        <section className="bg-white border border-[#E0E3E7] rounded-2xl p-4 sm:p-5 shadow-2xs space-y-3">
-          <div>
-            <h2 className="text-sm sm:text-base font-medium text-[#1F1F1F]">
-              Overlapping Windows
-            </h2>
-            <p className="text-[11px] sm:text-xs text-[#5F6368]">
-              Continuous shared blocks across everyone who responded.
-            </p>
-          </div>
-
-          {loading ? (
-            <p className="text-xs text-[#5F6368]">Calculating overlaps...</p>
-          ) : eventSummary?.overlaps?.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {eventSummary.overlaps.map((item, idx) => {
-                const isFull = item.count === eventSummary.totalParticipants;
-
-                return (
-                  <div
-                    key={idx}
-                    className={`rounded-xl border p-3 flex items-start justify-between gap-2 ${
-                      isFull
-                        ? 'bg-[#E8F0FE]/60 border-[#AECBFA]'
-                        : 'bg-[#F8FAFC] border-[#E0E3E7]'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-medium text-[#1F1F1F]">
-                        {item.day} · {item.start} – {item.end}
-                      </div>
-                      <div className="text-[11px] text-[#5F6368] mt-0.5 truncate">
-                        Free: {item.users.join(', ')}
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium shrink-0 ${
-                        isFull
-                          ? 'bg-[#1A73E8] text-white'
-                          : 'bg-white border border-[#DADCE0] text-[#5F6368]'
-                      }`}
-                    >
-                      {item.count}/{eventSummary.totalParticipants}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="rounded-xl bg-[#F8FAFC] border border-[#E0E3E7] p-4 text-center text-xs text-[#5F6368]">
-              No responses yet. Add availability above to see overlapping times.
-            </div>
-          )}
-        </section>
-      </main>
-    </div>
-  );
-}
+                className="w-full py-1.5 rounded-lg border border-[#DADCE0] bg-white hover:bg-[#F1F3F4] text-[#1A73E8]
